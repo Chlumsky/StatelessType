@@ -40,10 +40,37 @@ find_library(BROTLIDEC_LIBRARIES
         ${PC_BROTLIDEC_LIBRARY_DIRS})
 
 
+# Static builds of libbrotlidec normally leave these symbols unresolved.
+find_library(BROTLIDEC_COMMON_LIBRARY NAMES brotlicommon
+  HINTS ${PC_BROTLIDEC_LIBDIR} ${PC_BROTLIDEC_LIBRARY_DIRS})
+if(BROTLIDEC_LIBRARIES AND BROTLIDEC_COMMON_LIBRARY)
+  list(APPEND BROTLIDEC_LIBRARIES "${BROTLIDEC_COMMON_LIBRARY}")
+  list(REMOVE_DUPLICATES BROTLIDEC_LIBRARIES)
+endif()
+mark_as_advanced(BROTLIDEC_COMMON_LIBRARY)
+
+# Header/library presence alone can leave a static decoder with unresolved
+# common symbols. Verify a consumer can link the decoder before enabling it.
+if(BROTLIDEC_INCLUDE_DIRS AND BROTLIDEC_LIBRARIES)
+  include(CheckCSourceCompiles)
+  include(CMakePushCheckState)
+  cmake_push_check_state(RESET)
+  set(CMAKE_REQUIRED_INCLUDES "${BROTLIDEC_INCLUDE_DIRS}")
+  set(CMAKE_REQUIRED_LIBRARIES "${BROTLIDEC_LIBRARIES}")
+  unset(BROTLIDEC_LINKS CACHE)
+  check_c_source_compiles("#include <brotli/decode.h>
+    int main(void) {
+      BrotliDecoderState *s = BrotliDecoderCreateInstance(0, 0, 0);
+      BrotliDecoderDestroyInstance(s);
+      return 0;
+    }" BROTLIDEC_LINKS)
+  cmake_pop_check_state()
+endif()
+
 include(FindPackageHandleStandardArgs)
 find_package_handle_standard_args(
   BrotliDec
-  REQUIRED_VARS BROTLIDEC_INCLUDE_DIRS BROTLIDEC_LIBRARIES
+  REQUIRED_VARS BROTLIDEC_INCLUDE_DIRS BROTLIDEC_LIBRARIES BROTLIDEC_LINKS
   FOUND_VAR BROTLIDEC_FOUND
   VERSION_VAR BROTLIDEC_VERSION)
 

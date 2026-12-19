@@ -457,6 +457,7 @@
   }
 
 
+#ifndef STT_BBOX_CALLBACKS_ONLY
   FT_DEFINE_OUTLINE_FUNCS(
     bbox_interface,
 
@@ -538,6 +539,7 @@
 
     return FT_Err_Ok;
   }
+#endif
 
 
 /* END */

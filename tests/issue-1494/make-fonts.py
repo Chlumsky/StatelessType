@@ -172,13 +172,21 @@ def glyph_d():
     return bytes(cs)
 
 
-def build_cff_table():
+def build_cff_table(cubic=False, matrix=False, cid=False):
     header = bytes([1, 0, 4, 4])
     name_idx = cff_index([b"Issue1494CFF"])
     string_idx = cff_index([])
-    gsubr_idx = cff_index([])
+    # The StatelessType fixture replaces the intentionally invalid last
+    # glyph with a cubic contour split between local and global subroutines.
+    def curve(*deltas):
+        return b"".join(map(cff_int, deltas)) + bytes([8, 11])
+
+    global_curve = curve(0, -300, -400, 0, 0, 300)
+    local_curve = curve(0, 300, 400, 0, 0, -300)
+    gsubr_idx = cff_index([global_curve] if cubic else [])
+    glyph = cff_int(50) + cff_int(350) + bytes([21, 32, 10, 32, 29, 14])
     charstrings_idx = cff_index(
-        [glyph_notdef(), glyph_a(), glyph_b(), glyph_c(), glyph_d()]
+        [glyph_notdef(), glyph_a(), glyph_b(), glyph_c(), glyph if cubic else glyph_d()]
     )
 
     # Private DICT: BlueValues [-15 0 700 715], StdHW 10, StdVW 20,
@@ -199,10 +207,42 @@ def build_cff_table():
         + bytes([21])
     )
 
+    if cubic:
+        private_dict += dict_int32(len(private_dict) + 6) + bytes([19])
+
+    if cid:
+        # A sheared top dictionary and two FDs. The second FD composes
+        # a half-scale matrix with the top, changing its design UPEM.
+        string_idx = cff_index([b"Adobe", b"Identity"])
+        charset = struct.pack(">B4H", 0, 1, 2, 3, 4)
+        select = bytes([0, 0, 0, 1, 0, 1])
+        shear = bytes.fromhex("1e 1c 3f 8b 1e 25 c5 ff 1e 1c 3f 8b 8b 0c 07")
+        half = bytes.fromhex("1e a5 ff 8b 8b 1e a5 ff 8b 8b 0c 07")
+
+        def top(cs, fd):
+            offsets = (dict_int32(cs-len(charset)) + bytes([15]) +
+                       dict_int32(cs) + bytes([17]) + dict_int32(fd) + bytes([12,36]) +
+                       dict_int32(fd-len(select)) + bytes([12,37]))
+            ros = cff_int(391) + cff_int(392) + cff_int(0) + bytes([12,30])
+            return cff_index([ros + shear + offsets])
+
+        def dictionaries(pos):
+            private = dict_int32(len(private_dict)) + dict_int32(pos) + bytes([18])
+            return cff_index([private, half + private])
+
+        cs = len(header + name_idx + top(0,0) + string_idx + gsubr_idx + charset)
+        fd = cs + len(charstrings_idx) + len(select)
+        return (header + name_idx + top(cs,fd) + string_idx + gsubr_idx + charset +
+                charstrings_idx + select + dictionaries(fd+len(dictionaries(0))) +
+                private_dict + cff_index([local_curve]))
+
     def make_top_dict(cs_offset, priv_offset):
         # charset 0 (ISOAdobe), CharStrings offset, Private (size, offset).
         return (
-            cff_int(0)
+            # [0.001 0 0.00025 0.001 0.002 -0.003]
+            (bytes.fromhex("1e 1c 3f 8b 1e 25 c5 ff 1e 1c 3f 1e 2c 3f 1e e3 c3 ff 0c 07")
+             if matrix else b"")
+            + cff_int(0)
             + bytes([15])
             + dict_int32(cs_offset)
             + bytes([17])
@@ -231,10 +271,11 @@ def build_cff_table():
         + gsubr_idx
         + charstrings_idx
         + private_dict
+        + (cff_index([local_curve]) if cubic else b"")
     )
 
 
-def build_otf():
+def build_otf(cubic=False, matrix=False, cid=False):
     num_glyphs = 5
     head = struct.pack(
         ">IIIIHHQQhhhhHHhhh",
@@ -250,7 +291,7 @@ def build_otf():
         -20,
         500,
         980,
-        0,
+        2 if matrix else 0,
         8,
         2,
         0,
@@ -287,7 +328,7 @@ def build_otf():
     post = struct.pack(">I", 0x00030000) + bytes(28)
 
     tables = {
-        b"CFF ": build_cff_table(),
+        b"CFF ": build_cff_table(cubic, matrix, cid),
         b"cmap": cmap,
         b"head": head,
         b"hhea": bytes(hhea),
@@ -327,7 +368,7 @@ def build_otf():
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        raise SystemExit("usage: make-fonts.py OUTPUT")
+    if len(sys.argv) != 2 and sys.argv[2:] not in (["--cubic"], ["--matrix"], ["--cid"]):
+        raise SystemExit("usage: make-fonts.py OUTPUT [--cubic|--matrix|--cid]")
     out_path = Path(sys.argv[1])
-    out_path.write_bytes(build_otf())
+    out_path.write_bytes(build_otf(cubic=len(sys.argv) == 3, matrix="--matrix" in sys.argv, cid="--cid" in sys.argv))

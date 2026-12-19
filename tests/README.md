@@ -1,22 +1,95 @@
-# Unit and regression tests for the FreeType library
+# Regression fixtures
 
-## Quick Start
+Follow the [build instructions](../README.md). CMake generates test fonts
+in the build tree and reads the checked-in VARC fixtures from `tests/data`.
 
-### Download test fonts
+For issue 1063, run `python tests/scripts/download-test-fonts.py` from the
+repository root before configuring. The script downloads the external font
+and checks its digest. Without it, CMake omits that test.
 
-Run the `tests/scripts/download-test-fonts.py` script, which will
-download test fonts to the `tests/data/` directory first.
+Issue 1441 requires HarfBuzz. With dynamic loading, CTest reports the test
+as skipped if the runtime library is unavailable.
 
-### Build the test programs
+## Parallel use and allocations
 
-The tests are only built with the Meson build system, and
-are disabled by default, enable the 'tests' option to compile
-them, as in:
+`statelesstype-stress` exercises the production library. `statelesstype-heap`
+uses a separate static build with the engine's malloc, calloc, realloc and
+free redirected to test hooks. The guard checks create/destroy as a positive
+control, then aborts on any such call in caller-owned setup, path extraction,
+preparation, copy, stroke, affine transform or rasterization. Test code and
+external libraries are outside the hooks. Both tests use eight native
+threads and default to 64 iterations per worker and configuration.
+Set `STT_STRESS_ROUNDS=2500` in the environment for a million prepare/draw
+pairs per test. Select them with `ctest -R 'statelesstype-(stress|heap)'`.
 
-  meson setup out -Dtests=enabled
-  meson compile -C out
+## Shared installation and macOS
 
-### Run the test programs
+Install a Release shared build with `cmake --install build/shared --prefix "$PWD/build/installed"`.
+Run `python3 -B tests/scripts/check-install.py build/installed` with C and C++
+compilers plus nm or a Visual Studio developer prompt with dumpbin. This
+checks the default lib layout, compares exports with the installed header
+and compiles, links and runs two small consumers.
 
-  meson test -C out
+On a Mac use a full checkout containing the pinned Git object, Apple command
+line tools, Python 3.9+, CMake, Brotli, HarfBuzz and libpng. Make dependencies
+discoverable via CMAKE_PREFIX_PATH if needed. Run `sh tests/scripts/check-macos.sh`
+from the root or set STT_MACOS_RUNNER to the tag of a provisioned GitLab
+shell runner. The script runs both linkages, the install check and both
+reference probes against the candidate. The external issue-1063 fixture
+remains optional. Check the configure output for omitted tests.
 
+## WOFF 2
+
+`statelesstype-woff2` builds four fixtures with a Python-only stored Brotli
+block. Cases include transformed glyf/loca and hmtx, CFF2, a two-face
+collection with shared tables, and transformed hmtx alone. When Brotli is
+unavailable or disabled this test checks the unsupported status. When
+enabled, it checks short storage, malformed input, all glyphs through
+both initialization paths, and reuse of the temporary suffix.
+
+Use `-DSTT_REQUIRE_BROTLI=ON -DFT_REQUIRE_BROTLI=ON` to require both decoders.
+The test executable also accepts additional single-face WOFF 2 files
+after the four generated paths.
+
+## Variable composites
+
+`statelesstype-varc` links only STT. It checks private-axis visibility,
+condition thresholds and negation, component coordinate resets, translation
+deltas, static CFF2/gvar outlines and nested transforms. Four lanes alternate
+glyphs on one font with isolated workspaces and verify byte-identical copies
+and unchanged font storage. With OpenMP disabled the lanes run serially.
+The separate `varc` test is FreeType's original regression.
+
+## Geometry, spans and metadata
+
+Run `ctest --test-dir build/checkpoint-static -R statelesstype --output-on-failure`.
+The effects and metadata executables also accept local font paths. Use
+`test-effects` to compare transformed and stroked outlines and reconstructed coverage,
+and `test-metadata` to check SFNT properties, names, metric records and
+horizontal kerning. The latter expects default FreeType kerning settings.
+The WOFF 1 fixtures wrap the generated TrueType, CFF and CFF2 fonts in
+reverse table order with both stored and compressed data. The main test
+checks all decoded table bytes, both setup paths and malformed inputs.
+See [validation](../docs/VALIDATION.md) for the installed-font commands.
+
+## Embedded images and color
+
+The strike test runs generated raw, compound, color, sbix and bitmap-only
+fonts. Configure FreeType with `-DFT_REQUIRE_PNG=ON` and libpng/zlib
+available to compare decoded pixels as well as the fixed expected results.
+These dependencies are only for the local reference. StatelessType always
+uses its own private inflate path.
+
+Run from the build tree's tests directory (adjust executable path for
+multi-config builds):
+
+```sh
+./test-strikes strikes.ttf strikes-color.ttf strikes-apple.ttf strikes-only.ttf --bench
+./test-strikes C:/Windows/Fonts/seguiemj.ttf
+```
+
+The optional survey checks every COLR base with v0 layers at four offsets.
+The microbenchmark first checks output, then alternates engine order and
+reports the median of seven batches using C clock ticks. Times include
+lookup and rendering or decoding with reusable STT buffers. The tiny
+fixtures isolate call overhead. PNG timing requires the PNG-enabled reference.

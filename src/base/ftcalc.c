@@ -42,6 +42,9 @@
 #ifdef FT_MulFix
 #  undef FT_MulFix
 #endif
+#ifdef STT_FIXED_MATH
+#define FT_MulFix stt_tt_mulfix
+#endif
 
 
   /**************************************************************************

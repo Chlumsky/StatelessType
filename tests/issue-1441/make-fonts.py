@@ -158,6 +158,10 @@ def make_font(cyrillic):
         b"maxp": maxp, b"name": name,
         b"post": struct.pack(">I", 0x30000) + bytes(28),
     }
+    return pack_font(tables)
+
+
+def pack_font(tables):
     count = len(tables)
     power = 1 << (count.bit_length() - 1)
     font = bytearray(struct.pack(">I4H", 0x10000, count, power * 16,

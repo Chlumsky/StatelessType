@@ -8,7 +8,7 @@ import collections
 import hashlib
 import io
 import os
-import requests
+from urllib.request import urlopen
 import sys
 import zipfile
 
@@ -134,10 +134,10 @@ def download_file(url: str, expected_digest: Optional[bytes] = None):
     Returns:
       URL content as binary string.
     """
-    r = requests.get(url, allow_redirects=True)
-    content = r.content
+    with urlopen(url, timeout=30) as response:
+        content = response.read()
     if expected_digest is not None:
-        digest = digest_data(r.content)
+        digest = digest_data(content)
         if digest != expected_digest:
             raise ValueError(
                 "%s has invalid digest %s (expected %s)"

@@ -211,6 +211,7 @@
    * @Note:
    *   Only the glyph loader and debugger should call this function.
    */
+#ifndef STT_TT_CORE
   FT_LOCAL_DEF( void )
   TT_Done_Context( TT_ExecContext  exec )
   {
@@ -298,6 +299,7 @@
 
     exec->twilight   = size->twilight;
   }
+#endif /* !STT_TT_CORE */
 
 
   /**************************************************************************
@@ -341,6 +343,7 @@
 
   /* documentation is in ttinterp.h */
 
+#ifndef STT_TT_CORE
   FT_EXPORT_DEF( TT_ExecContext )
   TT_New_Context( TT_Driver  driver )
   {
@@ -379,6 +382,7 @@
   Fail:
     return exec;
   }
+#endif /* !STT_TT_CORE */
 
 
   /**************************************************************************
@@ -1322,6 +1326,7 @@
     if ( exc->iniRange == tt_coderange_glyph &&
          exc->cvt != exc->glyfCvt            )
     {
+#ifndef STT_TT_CORE
       FT_Memory  memory = exc->memory;
       FT_Error   error;
 
@@ -1331,6 +1336,7 @@
       if ( error )
         return;
 
+#endif /* StatelessType provides both copy-on-write arrays in scratch. */
       exc->glyfCvtSize = exc->cvtSize;
       FT_ARRAY_COPY( exc->glyfCvt, exc->cvt, exc->glyfCvtSize );
       exc->cvt = exc->glyfCvt;
@@ -2812,6 +2818,7 @@
       if ( exc->iniRange == tt_coderange_glyph &&
            exc->storage != exc->glyfStorage    )
       {
+#ifndef STT_TT_CORE
         FT_Memory  memory = exc->memory;
         FT_Error   error;
 
@@ -2823,6 +2830,7 @@
         if ( error )
           return;
 
+#endif
         exc->glyfStoreSize = exc->storeSize;
         FT_ARRAY_COPY( exc->glyfStorage, exc->storage, exc->glyfStoreSize );
         exc->storage = exc->glyfStorage;

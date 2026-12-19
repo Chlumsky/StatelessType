@@ -90,6 +90,7 @@
 #define HAVE_OVERLAP_SIMPLE_BITMAP  0x1
 
 
+#ifndef STT_WOFF2_CORE
   static void
   stream_close( FT_Stream  stream )
   {
@@ -122,6 +123,8 @@
       return 0;
   }
 
+
+#endif /* !STT_WOFF2_CORE */
 
   static FT_Error
   Read255UShort( FT_Stream   stream,
@@ -304,6 +307,7 @@
   }
 
 
+#ifndef STT_WOFF2_CORE
   static FT_Error
   woff2_decompress( FT_Byte*        dst,
                     FT_ULong        dst_size,
@@ -332,6 +336,8 @@
     return FT_Err_Ok;
   }
 
+
+#endif /* !STT_WOFF2_CORE */
 
   static WOFF2_Table
   find_table( WOFF2_Table*  tables,
@@ -1317,7 +1323,12 @@
     }
 
     /* Read `numGlyphs' field from `maxp' table. */
+#ifdef STT_WOFF2_CORE
+    /* numGlyphs follows the four-byte version, before the point counts. */
+    if ( FT_STREAM_SEEK( maxp_table->src_offset ) || FT_STREAM_SKIP( 4 ) )
+#else
     if ( FT_STREAM_SEEK( maxp_table->src_offset ) || FT_STREAM_SKIP( 8 ) )
+#endif
       return error;
 
     if ( FT_READ_USHORT( num_glyphs ) )
@@ -1362,6 +1373,34 @@
         glyf_offset = glyf_offset << 1;
       }
 
+#ifdef STT_WOFF2_CORE
+      /* Empty outlines have no glyph header from which to read xMin. */
+      {
+        FT_ULong  next;
+
+
+        if ( index_format )
+        {
+          if ( FT_READ_ULONG( next ) )
+            return error;
+        }
+        else
+        {
+          if ( FT_READ_USHORT( glyf_offset_short ) )
+            return error;
+          next = (FT_ULong)glyf_offset_short * 2;
+        }
+        if ( next < glyf_offset || next > info->glyf_table->src_length )
+          return FT_THROW( Invalid_Table );
+        if ( next == glyf_offset )
+        {
+          info->x_mins[i] = 0;
+          continue;
+        }
+        if ( next - glyf_offset < 10 )
+          return FT_THROW( Invalid_Table );
+      }
+#endif
       glyf_offset += info->glyf_table->src_offset;
 
       if ( FT_STREAM_SEEK( glyf_offset ) || FT_STREAM_SKIP( 2 ) )
@@ -1645,6 +1684,10 @@
         {
           is_glyf_xform    = TRUE;
           table.dst_offset = dest_offset;
+#ifdef STT_WOFF2_CORE
+          /* The last loca entry is relative to glyf, not the SFNT. */
+          info->glyf_table->dst_offset = dest_offset;
+#endif
 
           if ( reconstruct_glyf( stream,
                                  &checksum,
@@ -1669,6 +1712,11 @@
           {
             if ( get_x_mins( stream, indices, num_tables, info, memory ) )
               goto Fail;
+#ifdef STT_WOFF2_CORE
+            /* The loca walk consumed a different stream range. */
+            if ( FT_STREAM_SEEK( table.src_offset ) )
+              goto Fail;
+#endif
           }
 
           table.dst_offset = dest_offset;
@@ -1692,6 +1740,13 @@
         }
       }
 
+#ifdef STT_WOFF2_CORE
+      /* Retain offsets for head.checkSumAdjustment and use the actual
+         reconstructed length, which can differ from origLength. */
+      indices[nn]->dst_offset = table.dst_offset;
+      if ( table.Tag == TTAG_glyf && is_glyf_xform )
+        table.dst_length = info->glyf_table->dst_length;
+#endif
       font_checksum += checksum;
 
       buf_cursor = &table_entry[0];
@@ -1758,6 +1813,7 @@
   }
 
 
+#ifndef STT_WOFF2_CORE
   /* Replace `face->root.stream' with a stream containing the extracted */
   /* SFNT of a WOFF2 font.                                              */
 
@@ -2349,6 +2405,8 @@
     return error;
   }
 
+
+#endif /* !STT_WOFF2_CORE */
 
 #undef READ_255USHORT
 #undef READ_BASE128

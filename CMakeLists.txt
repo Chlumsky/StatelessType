@@ -12,6 +12,11 @@
 # fully.
 #
 #
+# Default builds and installs contain StatelessType. STT_BUILD_REFERENCE
+# adds FreeType. FT_BUILD_TESTS builds the reference as needed by tests.
+# STT_DISABLE_BROTLI and STT_REQUIRE_BROTLI control the optional external
+# WOFF 2 decoder independently of FreeType's FT_ options.
+#
 # The following will (1) create a build directory, and (2) change into
 # it and call cmake to configure the build with default parameters as
 # a static library.  See
@@ -161,28 +166,16 @@ else ()
 endif ()
 
 
-project(freetype C)
+project(StatelessType C)
 
 set(VERSION_MAJOR "2")
 set(VERSION_MINOR "15")
 set(VERSION_PATCH "0")
 
-# Generate LIBRARY_VERSION and LIBRARY_SOVERSION.
-set(LIBTOOL_REGEX "version_info='([0-9]+):([0-9]+):([0-9]+)'")
-file(STRINGS "${PROJECT_SOURCE_DIR}/builds/unix/configure.raw"
-  VERSION_INFO
-  REGEX ${LIBTOOL_REGEX})
-string(REGEX REPLACE
-  ${LIBTOOL_REGEX} "\\1"
-  LIBTOOL_CURRENT "${VERSION_INFO}")
-string(REGEX REPLACE
-  ${LIBTOOL_REGEX} "\\2"
-  LIBTOOL_REVISION "${VERSION_INFO}")
-string(REGEX REPLACE
-  ${LIBTOOL_REGEX} "\\3"
-  LIBTOOL_AGE "${VERSION_INFO}")
-
-# This is what libtool does internally on Unix platforms.
+# Preserve the upstream FreeType ABI version (libtool 26:7:20).
+set(LIBTOOL_CURRENT 26)
+set(LIBTOOL_REVISION 7)
+set(LIBTOOL_AGE 20)
 math(EXPR LIBRARY_SOVERSION "${LIBTOOL_CURRENT} - ${LIBTOOL_AGE}")
 set(LIBRARY_VERSION "${LIBRARY_SOVERSION}.${LIBTOOL_AGE}.${LIBTOOL_REVISION}")
 
@@ -221,6 +214,12 @@ option(FT_DISABLE_BROTLI
 cmake_dependent_option(FT_REQUIRE_BROTLI
   "Require support of compressed WOFF2 fonts." OFF
   "NOT FT_DISABLE_BROTLI" OFF)
+
+option(STT_BUILD_REFERENCE "Include the FreeType reference in the default build and install" OFF)
+option(STT_DISABLE_BROTLI "Build StatelessType without WOFF 2 support" OFF)
+cmake_dependent_option(STT_REQUIRE_BROTLI
+  "Require the external Brotli decoder for StatelessType" OFF
+  "NOT STT_DISABLE_BROTLI" OFF)
 
 option(FT_DISABLE_HVF
   "Disable support of HVF vector fonts." OFF)
@@ -327,8 +326,8 @@ if (NOT FT_DISABLE_BZIP2)
   pkg_check_modules(PC_BZIP2 bzip2)
 endif ()
 
-if (NOT FT_DISABLE_BROTLI)
-  if (FT_REQUIRE_BROTLI)
+if (NOT FT_DISABLE_BROTLI OR NOT STT_DISABLE_BROTLI)
+  if (FT_REQUIRE_BROTLI OR STT_REQUIRE_BROTLI)
     find_package(BrotliDec REQUIRED)
   else ()
     find_package(BrotliDec)
@@ -432,7 +431,7 @@ if (HARFBUZZ_FOUND OR FT_DYNAMIC_HARFBUZZ_ENABLED)
       FTOPTION_H "${FTOPTION_H}")
   endif ()
 endif ()
-if (BROTLIDEC_FOUND)
+if (BROTLIDEC_FOUND AND NOT FT_DISABLE_BROTLI)
   string(REGEX REPLACE
     "/\\* +(#define +FT_CONFIG_OPTION_USE_BROTLI) +\\*/" "\\1"
     FTOPTION_H "${FTOPTION_H}")
@@ -546,6 +545,10 @@ add_library(freetype
   ${BASE_SRCS}
 )
 
+if(NOT STT_BUILD_REFERENCE)
+  set_target_properties(freetype PROPERTIES EXCLUDE_FROM_ALL TRUE)
+endif()
+
 target_compile_definitions(
   freetype PRIVATE FT2_BUILD_LIBRARY)
 
@@ -652,7 +655,7 @@ if (HarfBuzz_FOUND AND (NOT FT_DYNAMIC_HARFBUZZ_ENABLED))
   target_link_libraries(freetype PRIVATE HarfBuzz::HarfBuzz)
   list(APPEND PKGCONFIG_REQUIRES_PRIVATE "harfbuzz >= ${HARFBUZZ_MIN_VERSION}")
 endif ()
-if (BROTLIDEC_FOUND)
+if (BROTLIDEC_FOUND AND NOT FT_DISABLE_BROTLI)
   target_link_libraries(freetype PRIVATE ${BROTLIDEC_LIBRARIES})
   target_compile_definitions(freetype PRIVATE ${BROTLIDEC_DEFINITIONS})
   target_include_directories(freetype PRIVATE ${BROTLIDEC_INCLUDE_DIRS})
@@ -665,13 +668,15 @@ endif ()
 
 # Installation.
 include(GNUInstallDirs)
+add_subdirectory(src/stt)
 
-if (NOT SKIP_INSTALL_HEADERS AND NOT SKIP_INSTALL_ALL)
+if (STT_BUILD_REFERENCE AND NOT SKIP_INSTALL_HEADERS AND NOT SKIP_INSTALL_ALL)
   install(
     # Note the trailing slash in the argument to `DIRECTORY'!
     DIRECTORY ${PROJECT_SOURCE_DIR}/include/
       DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/freetype2
       COMPONENT headers
+      PATTERN "statelesstype.h" EXCLUDE
       PATTERN "internal" EXCLUDE
       PATTERN "ftconfig.h" EXCLUDE
       PATTERN "ftoption.h" EXCLUDE)
@@ -682,7 +687,7 @@ if (NOT SKIP_INSTALL_HEADERS AND NOT SKIP_INSTALL_ALL)
       COMPONENT headers)
 endif ()
 
-if (NOT SKIP_INSTALL_LIBRARIES AND NOT SKIP_INSTALL_ALL)
+if (STT_BUILD_REFERENCE AND NOT SKIP_INSTALL_LIBRARIES AND NOT SKIP_INSTALL_ALL)
   # Generate the pkg-config file
   file(READ "${PROJECT_SOURCE_DIR}/builds/unix/freetype2.in" FREETYPE2_PC_IN)
 
@@ -762,9 +767,9 @@ endif ()
 
 
 # Packaging.
-set(CPACK_PACKAGE_NAME ${CMAKE_PROJECT_NAME})
-set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "The FreeType font rendering library.")
-set(CPACK_PACKAGE_DESCRIPTION_FILE "${CMAKE_CURRENT_SOURCE_DIR}/README")
+set(CPACK_PACKAGE_NAME "StatelessType")
+set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "StatelessType font rendering library")
+set(CPACK_PACKAGE_DESCRIPTION_FILE "${CMAKE_CURRENT_SOURCE_DIR}/README.md")
 set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE.TXT")
 
 set(CPACK_PACKAGE_VERSION_MAJOR ${VERSION_MAJOR})
@@ -782,13 +787,19 @@ endif ()
 set(CPACK_COMPONENT_LIBRARIES_DISPLAY_NAME "Libraries")
 set(CPACK_COMPONENT_HEADERS_DISPLAY_NAME "C/C++ Headers")
 set(CPACK_COMPONENT_LIBRARIES_DESCRIPTION
-  "Library used to build programs which use FreeType")
+  "StatelessType libraries")
 set(CPACK_COMPONENT_HEADERS_DESCRIPTION
-  "C/C++ header files for use with FreeType")
+  "StatelessType C headers")
 set(CPACK_COMPONENT_HEADERS_DEPENDS libraries)
 set(CPACK_COMPONENT_LIBRARIES_GROUP "Development")
 set(CPACK_COMPONENT_HEADERS_GROUP "Development")
 
 include(CPack)
+
+option(FT_BUILD_TESTS "Build FreeType regression tests" OFF)
+if (FT_BUILD_TESTS)
+  enable_testing()
+  add_subdirectory(tests)
+endif ()
 
 # EOF

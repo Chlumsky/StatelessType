@@ -309,10 +309,12 @@
 
     loader->metrics = style_metrics;
 
+#ifndef STT_AUTOFIT
     if ( writing_system_class->style_metrics_scale )
       writing_system_class->style_metrics_scale( style_metrics, &scaler );
     else
       style_metrics->scaler = scaler;
+#endif /* STT_AUTOFIT supplies immutable, pre-scaled style metrics */
 
     if ( writing_system_class->style_hints_init )
     {

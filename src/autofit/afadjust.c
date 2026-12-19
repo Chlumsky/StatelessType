@@ -1266,6 +1266,7 @@
 #endif /* FT_CONFIG_OPTION_USE_HARFBUZZ */
 
 
+#ifndef STT_AUTOFIT
   /* Construct a 'reverse cmap' (i.e., a mapping from glyph indices to   */
   /* character codes) for all glyphs that an input code point could turn */
   /* into.                                                               */
@@ -1617,5 +1618,7 @@
     return FT_Err_Ok;
   }
 
+
+#endif /* !STT_AUTOFIT */
 
 /* END */

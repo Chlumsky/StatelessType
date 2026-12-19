@@ -24,6 +24,7 @@
 #include <freetype/internal/ftobjs.h>
 
 
+#ifndef STT_STROKER_CORE
   /* declare an extern to access `ft_outline_glyph_class' globally */
   /* allocated  in `ftglyph.c'                                     */
   FT_CALLBACK_TABLE const FT_Glyph_Class  ft_outline_glyph_class;
@@ -53,6 +54,7 @@
     return o == FT_ORIENTATION_TRUETYPE ? FT_STROKER_BORDER_LEFT
                                         : FT_STROKER_BORDER_RIGHT;
   }
+#endif /* !STT_STROKER_CORE */
 
 
   /*************************************************************************/
@@ -327,6 +329,11 @@
   ft_stroke_border_grow( FT_StrokeBorder  border,
                          FT_UInt          new_points )
   {
+#ifdef STT_STROKER_CORE
+    /* Both borders have a fixed capacity in caller-owned storage. */
+    return new_points > border->max_points - border->num_points
+             ? FT_THROW( Array_Too_Large ) : FT_Err_Ok;
+#else
     FT_UInt   old_max = border->max_points;
     FT_UInt   new_max = border->num_points + new_points;
     FT_Error  error   = FT_Err_Ok;
@@ -350,6 +357,7 @@
 
   Exit:
     return error;
+#endif
   }
 
 
@@ -606,6 +614,7 @@
   }
 
 
+#ifndef STT_STROKER_CORE
   static void
   ft_stroke_border_init( FT_StrokeBorder  border,
                          FT_Memory        memory )
@@ -619,6 +628,7 @@
     border->start      = -1;
     border->valid      = FALSE;
   }
+#endif /* !STT_STROKER_CORE */
 
 
   static void
@@ -630,6 +640,7 @@
   }
 
 
+#ifndef STT_STROKER_CORE
   static void
   ft_stroke_border_done( FT_StrokeBorder  border )
   {
@@ -644,6 +655,7 @@
     border->start      = -1;
     border->valid      = FALSE;
   }
+#endif /* !STT_STROKER_CORE */
 
 
   static FT_Error
@@ -697,6 +709,7 @@
   }
 
 
+#ifndef STT_STROKER_CORE
   static void
   ft_stroke_border_export( FT_StrokeBorder  border,
                            FT_Outline*      outline )
@@ -746,6 +759,7 @@
 
     FT_ASSERT( FT_Outline_Check( outline ) == 0 );
   }
+#endif /* !STT_STROKER_CORE */
 
 
   /*************************************************************************/
@@ -785,6 +799,7 @@
 
   /* documentation is in ftstroke.h */
 
+#ifndef STT_STROKER_CORE
   FT_EXPORT_DEF( FT_Error )
   FT_Stroker_New( FT_Library   library,
                   FT_Stroker  *astroker )
@@ -814,6 +829,7 @@
 
     return error;
   }
+#endif /* !STT_STROKER_CORE */
 
 
   /* documentation is in ftstroke.h */
@@ -860,6 +876,7 @@
 
   /* documentation is in ftstroke.h */
 
+#ifndef STT_STROKER_CORE
   FT_EXPORT_DEF( void )
   FT_Stroker_Done( FT_Stroker  stroker )
   {
@@ -875,6 +892,7 @@
       FT_FREE( stroker );
     }
   }
+#endif /* !STT_STROKER_CORE */
 
 
   /* create a circular arc at a corner or cap */
@@ -2009,6 +2027,7 @@
 
   /* documentation is in ftstroke.h */
 
+#ifndef STT_STROKER_CORE
   FT_EXPORT_DEF( void )
   FT_Stroker_ExportBorder( FT_Stroker        stroker,
                            FT_StrokerBorder  border,
@@ -2038,6 +2057,7 @@
     FT_Stroker_ExportBorder( stroker, FT_STROKER_BORDER_LEFT, outline );
     FT_Stroker_ExportBorder( stroker, FT_STROKER_BORDER_RIGHT, outline );
   }
+#endif /* !STT_STROKER_CORE */
 
 
   /* documentation is in ftstroke.h */
@@ -2265,6 +2285,7 @@
 
   /* documentation is in ftstroke.h */
 
+#ifndef STT_STROKER_CORE
   FT_EXPORT_DEF( FT_Error )
   FT_Glyph_Stroke( FT_Glyph    *pglyph,
                    FT_Stroker   stroker,
@@ -2423,6 +2444,7 @@
   Exit:
     return error;
   }
+#endif /* !STT_STROKER_CORE */
 
 
 /* END */

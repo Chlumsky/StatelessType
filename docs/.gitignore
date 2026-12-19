@@ -10,3 +10,8 @@ mkdocs.yml
 
 # Python virtualenv
 env/
+
+# Maintained fork documentation
+!INTERNALS.md
+!PROGRESS.md
+!VALIDATION.md

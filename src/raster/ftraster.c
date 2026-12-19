@@ -57,7 +57,9 @@
 
 #include <string.h>           /* for memset */
 
+#ifndef STT_RASTER_CORE
 #include "ftmisc.h"
+#endif
 #include "ftimage.h"
 
 #else /* !STANDALONE_ */
@@ -476,7 +478,11 @@
 
     Int         bTop;               /* target bitmap max line  index       */
     Int         bRight;             /* target bitmap rightmost index       */
+#ifdef STT_RASTER_CORE
+    ptrdiff_t   bPitch;
+#else
     Int         bPitch;             /* target bitmap pitch                 */
+#endif
     PByte       bOrigin;            /* target bitmap bottom-left origin    */
     PByte       bLine;              /* target bitmap current line          */
 
@@ -2578,6 +2584,7 @@
   }
 
 
+#ifndef STT_RASTER_CORE
   /**** RASTER OBJECT CREATION: In standalone mode, we simply use *****/
   /****                         a static object.                  *****/
 
@@ -2771,5 +2778,7 @@
     ft_black_done       /* FT_Raster_Done_Func     raster_done     */
   )
 
+
+#endif /* !STT_RASTER_CORE */
 
 /* END */

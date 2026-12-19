@@ -54,6 +54,7 @@
 #define FT_COMPONENT  ttvarc
 
 
+#ifndef STT_VARC_CORE
   FT_LOCAL_DEF( FT_Error )
   tt_face_init_varc_axes( FT_Face  face,
                           FT_UInt  axis_count )
@@ -70,6 +71,8 @@
 
 
   /* Macro for bounds checking when reading from table */
+#endif /* !STT_VARC_CORE */
+
 #define CHECK_TABLE_BOUNDS( p, size )                     \
           ( (FT_Byte*)(p) >=                              \
               (FT_Byte*)varc->table                    && \
@@ -2683,6 +2686,7 @@
    * @Return:
    *   FreeType error code.  0 means success.
    */
+#ifndef STT_VARC_CORE
   FT_LOCAL_DEF( FT_Error )
   tt_face_load_varc( FT_Face    ftface,
                      FT_Stream  stream )
@@ -3724,6 +3728,7 @@
   }
 
 
+#endif /* !STT_VARC_CORE */
 #endif /* TT_CONFIG_OPTION_VARC */
 
 

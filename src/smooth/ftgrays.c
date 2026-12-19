@@ -463,7 +463,11 @@ typedef ptrdiff_t  FT_PtrDist;
   typedef struct TPixmap_
   {
     unsigned char*  origin;  /* pixmap origin at the bottom-left */
+#ifdef STT_RASTER_CORE
+    ptrdiff_t       pitch;
+#else
     int             pitch;   /* pitch to go down one row */
+#endif
 
   } TPixmap;
 
@@ -510,6 +514,9 @@ typedef ptrdiff_t  FT_PtrDist;
 
     FT_Raster_Span_Func  render_span;
     void*                render_span_data;
+#ifdef STT_RASTER_CORE
+    int                  group_rows;
+#endif
 
   } gray_TWorker, *gray_PWorker;
 
@@ -1454,7 +1461,7 @@ typedef ptrdiff_t  FT_PtrDist;
 
     FT_Vector*  point;
     FT_Vector*  limit;
-    char*       tags;
+    unsigned char* tags;
 
     int         error;
 
@@ -1938,6 +1945,11 @@ typedef ptrdiff_t  FT_PtrDist;
 
       /* render pool overflow, reduce the render band by half */
       count >>= 1;
+#ifdef STT_RASTER_CORE
+      /* Keep the four supersampled rows of a streamed pixel together. */
+      if ( ras.group_rows )
+        count &= ~3;
+#endif
 
       /* this happens only if the rendering pool is too small */
       if ( count == 0 )
@@ -1956,6 +1968,7 @@ typedef ptrdiff_t  FT_PtrDist;
   }
 
 
+#ifndef STT_RASTER_CORE
   static int
   gray_raster_render( FT_Raster                raster,
                       const FT_Raster_Params*  params )
@@ -2172,6 +2185,8 @@ typedef ptrdiff_t  FT_PtrDist;
     (FT_Raster_Done_Func)    gray_raster_done       /* raster_done     */
   )
 
+
+#endif /* !STT_RASTER_CORE */
 
 /* END */
 

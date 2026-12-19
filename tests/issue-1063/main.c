@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <stdlib.h>
 
 #include <freetype/freetype.h>
 #include <ft2build.h>
@@ -11,7 +12,7 @@ main( void )
   FT_Face     face = NULL;
 
   /*
-   * We assume that `FREETYPE_TESTS_DATA_DIR` was set by `meson test`.
+   * We assume that `FREETYPE_TESTS_DATA_DIR` was set by CTest.
    * Otherwise we default to `../tests/data`.
    *
    * TODO (David): Rewrite this to pass the test directory through the
