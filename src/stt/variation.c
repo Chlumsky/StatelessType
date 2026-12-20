@@ -199,6 +199,12 @@ stt_status stt_normalize(stt_font *font, const stt_axis_value *coords)
         case STT_TAG('h','a','s','c'): dest = &font->asc_delta; break;
         case STT_TAG('h','d','s','c'): dest = &font->desc_delta; break;
         case STT_TAG('h','l','g','p'): dest = &font->gap_delta; break;
+        case STT_TAG('u','n','d','o'): dest = &font->undo; break;
+        case STT_TAG('u','n','d','s'): dest = &font->unds; break;
+        case STT_TAG('s','t','r','o'): dest = &font->stro; break;
+        case STT_TAG('s','t','r','s'): dest = &font->strs; break;
+        case STT_TAG('x','h','g','t'): dest = &font->xhgt; break;
+        case STT_TAG('c','p','h','t'): dest = &font->cpht; break;
         default: continue;
         }
         stt_status rc = item(font, store, u16(record + 4), u16(record + 6), NULL, dest);

@@ -54,7 +54,8 @@ struct stt_face {
     uint16_t name_count;
     stt_ptr directory;
     uint16_t tables, upem, glyphs, axes;
-    stt_ptr axis_records;
+    stt_ptr axis_records, instances;
+    uint16_t instance_count, instance_stride;
     stt_bytes cmap;
     stt_bytes locations, bitmaps, sbix;
     stt_ptr strikes;
@@ -80,6 +81,7 @@ struct stt_font {
     long *normalized;
     const int32_t *shared_weights, *horizontal_weights, *vertical_weights;
     int32_t asc_delta, desc_delta, gap_delta;
+    int32_t undo, unds, stro, strs, xhgt, cpht;
     unsigned scan_flags;
     const size_t *reverse;
     const uint16_t *styles;

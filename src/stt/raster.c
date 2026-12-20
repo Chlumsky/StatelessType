@@ -163,7 +163,7 @@ static stt_offset shift(const stt_lcd_config *cfg, int vertical, int i)
 
 static stt_status bounds(const stt_glyph *g, stt_offset d, const stt_lcd_config *cfg, stt_bounds *out)
 {
-    if (!g || !out) return STT_INVALID_ARGUMENT;
+    if (!g || !out || g->units != STT_PIXELS_26_6) return STT_INVALID_ARGUMENT;
     int32_t left, right, bottom, top;
     int mono = g->target == STT_MONO;
     int horizontal = g->target == STT_LCD_H, vertical = g->target == STT_LCD_V;

@@ -12,6 +12,11 @@ regression:
     - STT_STRESS_ROUNDS=2500 ctest --test-dir build/shared --output-on-failure
     - cmake --install build/shared --prefix "$PWD/build/installed"
     - python -B tests/scripts/check-install.py build/installed
+    - cmake --install build --prefix "$PWD/build/installed-static"
+    - cmake -S tests/consumer -B build/embed -DEMBED=ON
+    - cmake -S tests/consumer -B build/use-static -DCMAKE_PREFIX_PATH="$PWD/build/installed-static"
+    - cmake -S tests/consumer -B build/use-shared -DCMAKE_PREFIX_PATH="$PWD/build/installed" -DEXPECT_SHARED=ON
+    - for d in build/embed build/use-static build/use-shared; do cmake --build "$d" --parallel 2 && ctest --test-dir "$d" --output-on-failure || exit 1; done
     - python -B tests/baseline/build.py --brotli
     - python -B tests/baseline/run.py build/tests/square.woff2 build/tests/cff2.woff2 build/tests/collection.woff2
     - python -B tests/baseline/run.py --variations-only

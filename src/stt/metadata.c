@@ -153,6 +153,30 @@ stt_status stt_face_properties(const stt_face *f, stt_face_info *out)
     return STT_OK;
 }
 
+stt_status stt_font_design_properties(const stt_font *font, stt_face_info *out)
+{
+    if (!font) return STT_INVALID_ARGUMENT;
+    stt_status rc = stt_face_properties(font->face, out);
+    if (rc || !font->varied) return rc;
+    out->ascender += font->asc_delta;
+    out->descender += font->desc_delta;
+    out->line_height += font->asc_delta - font->desc_delta + font->gap_delta;
+    stt_bytes t;
+    if (!stt_table(font->face, STT_TAG('p','o','s','t'), &t) && t.bytes >= 12) {
+        out->underline_position += font->undo;
+        out->underline_thickness += font->unds;
+    }
+    if (!stt_table(font->face, STT_TAG('O','S','/','2'), &t) && t.bytes >= 78) {
+        out->strikeout_position += font->stro;
+        out->strikeout_thickness += font->strs;
+        if (u16(t.data) >= 2 && t.bytes >= 90) {
+            out->x_height += font->xhgt;
+            out->cap_height += font->cpht;
+        }
+    }
+    return STT_OK;
+}
+
 static int metric_pair(stt_bytes table, unsigned count, unsigned id,
                        int32_t *advance, int32_t *bearing)
 {

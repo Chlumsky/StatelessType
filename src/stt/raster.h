@@ -21,6 +21,7 @@ struct stt_glyph {
     uint16_t points, contours;
     stt_target target;
     unsigned flags;
+    stt_units units;
     size_t scratch_bytes;
     stt_metrics metrics;
 };

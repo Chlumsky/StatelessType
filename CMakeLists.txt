@@ -123,15 +123,14 @@
 
 # CMake 3.12 provides for IMPORTED targets for common libraries like
 # zlib, libpng, and bzip2.
-cmake_minimum_required(VERSION 3.12...3.31.0)
+cmake_minimum_required(VERSION 3.13...3.31.0)
 
-include(CheckIncludeFile)
 include(CMakeDependentOption)
 
 # CMAKE_TOOLCHAIN_FILE must be set before `project' is called, which
 # configures the base build environment and references the toolchain
 # file.
-if (APPLE)
+if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR AND APPLE)
   if (DEFINED IOS_PLATFORM)
     if (NOT "${IOS_PLATFORM}" STREQUAL "OS"
         AND NOT "${IOS_PLATFORM}" STREQUAL "SIMULATOR"
@@ -159,14 +158,64 @@ if (APPLE)
     set(CMAKE_TOOLCHAIN_FILE
       ${CMAKE_SOURCE_DIR}/builds/cmake/iOS.cmake)
   endif ()
-else ()
+elseif(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   if (DEFINED IOS_PLATFORM)
     message(FATAL_ERROR "IOS_PLATFORM is not supported on this platform")
   endif ()
 endif ()
 
 
-project(StatelessType C)
+project(StatelessType VERSION 0.1.0 LANGUAGES C)
+include(GNUInstallDirs)
+set(stt_top_level OFF)
+if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
+  set(stt_top_level ON)
+endif()
+option(STT_BUILD_SHARED "Build StatelessType as a shared library" "${BUILD_SHARED_LIBS}")
+option(STT_INSTALL "Install StatelessType and its CMake package" ${stt_top_level})
+option(FT_BUILD_TESTS "Build FreeType regression tests" OFF)
+option(STT_BUILD_REFERENCE "Include the FreeType reference in the default build and install" OFF)
+option(STT_DISABLE_BROTLI "Build StatelessType without WOFF 2 support" OFF)
+cmake_dependent_option(STT_REQUIRE_BROTLI
+  "Require the external Brotli decoder for StatelessType" OFF
+  "NOT STT_DISABLE_BROTLI" OFF)
+
+# Disallow in-source builds.
+if ("${CMAKE_BINARY_DIR}" STREQUAL "${CMAKE_SOURCE_DIR}")
+  message(FATAL_ERROR
+    "In-source builds are not permitted!  Make a separate folder for"
+    " building, e.g.,\n"
+    "  cmake -E make_directory build\n"
+    "  cmake -E chdir build cmake ..\n"
+    "Before that, remove the files created by this failed run with\n"
+    "  cmake -E remove CMakeCache.txt\n"
+    "  cmake -E remove_directory CMakeFiles")
+endif ()
+
+
+# Add local cmake modules.
+list(APPEND CMAKE_MODULE_PATH ${PROJECT_SOURCE_DIR}/builds/cmake)
+
+
+if(STT_BUILD_REFERENCE OR FT_BUILD_TESTS)
+  option(FT_DISABLE_BROTLI "Disable support of compressed WOFF2 fonts." OFF)
+  cmake_dependent_option(FT_REQUIRE_BROTLI
+    "Require support of compressed WOFF2 fonts." OFF
+    "NOT FT_DISABLE_BROTLI" OFF)
+endif()
+if(NOT STT_DISABLE_BROTLI OR ((STT_BUILD_REFERENCE OR FT_BUILD_TESTS) AND NOT FT_DISABLE_BROTLI))
+  if(STT_REQUIRE_BROTLI OR ((STT_BUILD_REFERENCE OR FT_BUILD_TESTS) AND FT_REQUIRE_BROTLI))
+    find_package(BrotliDec REQUIRED)
+  else()
+    find_package(BrotliDec QUIET)
+  endif()
+endif()
+add_subdirectory(src/stt)
+
+# Keep the reference driver's dependencies, targets and options out of
+# application builds, including applications with their own FreeType.
+if(STT_BUILD_REFERENCE OR FT_BUILD_TESTS)
+include(CheckIncludeFile)
 
 set(VERSION_MAJOR "2")
 set(VERSION_MINOR "15")
@@ -209,18 +258,6 @@ cmake_dependent_option(FT_REQUIRE_HARFBUZZ
   "Require HarfBuzz for improving auto-hinting of OpenType fonts." OFF
   "NOT FT_DISABLE_HARFBUZZ" OFF)
 
-option(FT_DISABLE_BROTLI
-  "Disable support of compressed WOFF2 fonts." OFF)
-cmake_dependent_option(FT_REQUIRE_BROTLI
-  "Require support of compressed WOFF2 fonts." OFF
-  "NOT FT_DISABLE_BROTLI" OFF)
-
-option(STT_BUILD_REFERENCE "Include the FreeType reference in the default build and install" OFF)
-option(STT_DISABLE_BROTLI "Build StatelessType without WOFF 2 support" OFF)
-cmake_dependent_option(STT_REQUIRE_BROTLI
-  "Require the external Brotli decoder for StatelessType" OFF
-  "NOT STT_DISABLE_BROTLI" OFF)
-
 option(FT_DISABLE_HVF
   "Disable support of HVF vector fonts." OFF)
 
@@ -229,23 +266,6 @@ option(FT_ENABLE_ERROR_STRINGS
 
 option(FT_DISABLE_STREAM_SUPPORT
   "Disable file stream support and require memory-loaded fonts." OFF)
-
-# Disallow in-source builds.
-if ("${CMAKE_BINARY_DIR}" STREQUAL "${CMAKE_SOURCE_DIR}")
-  message(FATAL_ERROR
-    "In-source builds are not permitted!  Make a separate folder for"
-    " building, e.g.,\n"
-    "  cmake -E make_directory build\n"
-    "  cmake -E chdir build cmake ..\n"
-    "Before that, remove the files created by this failed run with\n"
-    "  cmake -E remove CMakeCache.txt\n"
-    "  cmake -E remove_directory CMakeFiles")
-endif ()
-
-
-# Add local cmake modules.
-list(APPEND CMAKE_MODULE_PATH ${PROJECT_SOURCE_DIR}/builds/cmake)
-
 
 if (BUILD_FRAMEWORK)
   if (NOT "${CMAKE_GENERATOR}" STREQUAL "Xcode")
@@ -324,14 +344,6 @@ if (NOT FT_DISABLE_BZIP2)
     find_package(BZip2)
   endif ()
   pkg_check_modules(PC_BZIP2 bzip2)
-endif ()
-
-if (NOT FT_DISABLE_BROTLI OR NOT STT_DISABLE_BROTLI)
-  if (FT_REQUIRE_BROTLI OR STT_REQUIRE_BROTLI)
-    find_package(BrotliDec REQUIRED)
-  else ()
-    find_package(BrotliDec)
-  endif ()
 endif ()
 
 if (NOT FT_DISABLE_HVF)
@@ -666,9 +678,7 @@ if (HVF_FOUND)
 endif ()
 
 
-# Installation.
-include(GNUInstallDirs)
-add_subdirectory(src/stt)
+# Reference installation.
 
 if (STT_BUILD_REFERENCE AND NOT SKIP_INSTALL_HEADERS AND NOT SKIP_INSTALL_ALL)
   install(
@@ -765,16 +775,18 @@ if (STT_BUILD_REFERENCE AND NOT SKIP_INSTALL_LIBRARIES AND NOT SKIP_INSTALL_ALL)
     COMPONENT headers)
 endif ()
 
+endif() # STT_BUILD_REFERENCE OR FT_BUILD_TESTS
 
+if(stt_top_level)
 # Packaging.
 set(CPACK_PACKAGE_NAME "StatelessType")
 set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "StatelessType font rendering library")
 set(CPACK_PACKAGE_DESCRIPTION_FILE "${CMAKE_CURRENT_SOURCE_DIR}/README.md")
 set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE.TXT")
 
-set(CPACK_PACKAGE_VERSION_MAJOR ${VERSION_MAJOR})
-set(CPACK_PACKAGE_VERSION_MINOR ${VERSION_MINOR})
-set(CPACK_PACKAGE_VERSION_PATCH ${VERSION_PATCH})
+set(CPACK_PACKAGE_VERSION_MAJOR ${PROJECT_VERSION_MAJOR})
+set(CPACK_PACKAGE_VERSION_MINOR ${PROJECT_VERSION_MINOR})
+set(CPACK_PACKAGE_VERSION_PATCH ${PROJECT_VERSION_PATCH})
 set(CPACK_PACKAGE_VERSION
       "${CPACK_PACKAGE_VERSION_MAJOR}.${CPACK_PACKAGE_VERSION_MINOR}.${CPACK_PACKAGE_VERSION_PATCH}")
 
@@ -795,8 +807,9 @@ set(CPACK_COMPONENT_LIBRARIES_GROUP "Development")
 set(CPACK_COMPONENT_HEADERS_GROUP "Development")
 
 include(CPack)
+endif()
 
-option(FT_BUILD_TESTS "Build FreeType regression tests" OFF)
+
 if (FT_BUILD_TESTS)
   enable_testing()
   add_subdirectory(tests)

@@ -398,7 +398,10 @@ static size_t workspace(const stt_font *font, unsigned n)
     if (font->varied)
         bytes += (n + 4) * (sizeof(stt_delta) + sizeof(stt_point)) +
                  (n + MAX_DEPTH) * sizeof(stt_point);
-    return bytes;
+    /* The decoder rounds its usable input down to glyph alignment.
+       Odd point counts can leave the variation arrays half a word short. */
+    size_t alignment = offsetof(glyph_alignment, value);
+    return (bytes + alignment - 1) / alignment * alignment;
 }
 
 size_t stt_font_scratch_bytes(const stt_font *font)
@@ -408,9 +411,9 @@ size_t stt_font_scratch_bytes(const stt_font *font)
            workspace(font, capacity_hint(font->face)));
 }
 
-static stt_font_config design_config(void)
+stt_font_config stt_design_config(const stt_axis_value *axes, size_t count)
 {
-    return (stt_font_config){ .ppem_y = 64, .hint = STT_HINT_NONE };
+    return (stt_font_config){ .ppem_y = 64, .hint = STT_HINT_NONE, .axes = axes, .axis_count = count };
 }
 
 stt_status stt_path_scratch_layout(const stt_face *face, stt_layout *out)
@@ -421,7 +424,7 @@ stt_status stt_path_scratch_layout(const stt_face *face, stt_layout *out)
                          offsetof(glyph_alignment, value) };
     if (face->axes || face->cff.version || face->varc.data) {
         stt_layout layout;
-        stt_status rc = stt_font_layout(face, design_config(), &layout);
+        stt_status rc = stt_font_layout(face, stt_design_config(NULL, 0), &layout);
         if (rc) return rc;
         stt_font temp = { .face = face, .varied = 1 };
         out->bytes = layout.bytes + stt_font_scratch_bytes(&temp);
@@ -532,6 +535,27 @@ stt_status stt_unscaled(const stt_font *font, unsigned id, stt_memory scratch, c
     return load(font->face, &design, 1, id, scratch, out);
 }
 
+stt_status stt_glyph_prepare_design(const stt_font *font, stt_glyph_id id,
+                                    stt_memory scratch, const stt_glyph **out)
+{
+    if (!out) return STT_INVALID_ARGUMENT;
+    *out = NULL;
+    if (!font) return STT_INVALID_ARGUMENT;
+    /* Borrow only immutable variation and CFF data. A hinted font may
+       already have an initialized VM even after changing the hint mode. */
+    stt_font design = *font;
+    design.settings = stt_design_config(font->settings.axes, font->settings.axis_count);
+    design.settings.ppem_x = design.settings.ppem_y;
+    design.program = NULL;
+    design.scan_flags = 0;
+    design.x_scale = design.y_scale = 65536;
+    stt_status rc = load(font->face, &design, 1, id, scratch, out);
+    if (!rc) ((stt_glyph *)scratch.data)->units = STT_FONT_UNITS;
+    return rc;
+}
+
+stt_units stt_glyph_units(const stt_glyph *g) { return g->units; }
+
 stt_status stt_glyph_prepare(const stt_font *font, stt_glyph_id id,
                              stt_memory scratch, const stt_glyph **out)
 {
@@ -560,9 +584,7 @@ stt_status stt_design_path(const stt_face *face, const stt_axis_value *axes,
     if (!face || !sink || (count && !axes)) return STT_INVALID_ARGUMENT;
     const stt_font *font = NULL;
     if (count || face->cff.version || face->varc.data) {
-        stt_font_config cfg = design_config();
-        cfg.axes = axes;
-        cfg.axis_count = count;
+        stt_font_config cfg = stt_design_config(axes, count);
         stt_layout layout;
         stt_status rc = stt_font_layout(face, cfg, &layout);
         if (rc) return rc;

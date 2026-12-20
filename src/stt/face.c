@@ -27,7 +27,28 @@ stt_status stt_axis_at(const stt_face *face, size_t i, stt_axis *out)
     if (!face || !out) return STT_INVALID_ARGUMENT;
     if (i >= face->axes) return STT_BAD_AXIS;
     stt_ptr r = face->axis_records + i * 20;
-    *out = (stt_axis){ u32(r), s32(r + 4), s32(r + 8), s32(r + 12) };
+    *out = (stt_axis){ u32(r), s32(r + 4), s32(r + 8), s32(r + 12), u16(r + 16), u16(r + 18) };
+    return STT_OK;
+}
+
+size_t stt_named_instance_count(const stt_face *face)
+{
+    return face ? face->instance_count : 0;
+}
+
+stt_status stt_named_instance_at(const stt_face *face, size_t index, stt_named_instance *out,
+                                 stt_axis_value *axes, size_t capacity)
+{
+    if (!face || !out || (!axes && capacity)) return STT_INVALID_ARGUMENT;
+    if (index >= face->instance_count) return STT_NOT_FOUND;
+    if (axes && capacity < face->axes) return STT_TARGET_TOO_SMALL;
+    stt_ptr p = face->instances + index * face->instance_stride;
+    unsigned end = 4u + 4u * face->axes;
+    *out = (stt_named_instance){u16(p), face->instance_stride == end ? 0xffff : u16(p + end)};
+    if (axes) {
+        for (unsigned i = 0; i < face->axes; ++i)
+            axes[i] = (stt_axis_value){u32(face->axis_records + i*20), s32(p + 4 + i*4)};
+    }
     return STT_OK;
 }
 
@@ -66,6 +87,16 @@ static stt_status read_axes(stt_face *f, stt_bytes table)
     f->axes = u16(p + 8);
     f->axis_records = span(table, u16(p + 4), 20u * f->axes);
     if (!f->axis_records) return STT_INVALID_FONT;
+    f->instance_count = u16(p + 12);
+    f->instance_stride = u16(p + 14);
+    if (f->instance_count) {
+        unsigned bytes = 4u + 4u * f->axes;
+        if (f->instance_stride != bytes && f->instance_stride != bytes + 2)
+            return STT_INVALID_FONT;
+        f->instances = span(table, u16(p + 4) + 20u * f->axes,
+                            (size_t)f->instance_stride * f->instance_count);
+        if (!f->instances) return STT_INVALID_FONT;
+    }
     for (unsigned i = 0; i < f->axes; ++i) {
         stt_axis axis;
         stt_axis_at(f, i, &axis);

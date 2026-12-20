@@ -8,7 +8,8 @@ All paths below are relative to the repository root. Read
 ## Public boundary
 
 The public header marks each exported function with `STT_API`. Only a
-shared producer defines `STT_BUILD_SHARED`. Keep internal helpers hidden,
+shared producer defines `STT_BUILD_SHARED`. Its target propagates
+`STT_USE_SHARED` for Windows import declarations. Keep internal helpers hidden,
 including bundled raster and auto-hinter code. The install test compares
 the header to the actual shared library. The test-only static engine
 redirects C heap calls via a forced include. See [tests](../tests/README.md).
@@ -66,12 +67,21 @@ All engine filenames in this section are under `src/stt/`.
   axes, avar mapping, shared weights, per-glyph deltas and metric adjustment.
   Check phantom point effects on advances before applying HVAR/VVAR. Test
   defaults and changed coordinates on the same face in alternating orders.
+  Font setup stores MVAR deltas for hasc, hdsc, hlgp, undo, unds, stro,
+  strs, xhgt and cpht. Metadata queries apply these to the original fields.
+  The fvar instance stride determines whether a PostScript name ID exists.
 - **Preparation.** `glyf.c` owns the public preparation and design-path entry
   points. The TrueType path reads loca/glyf, handles simple and nested
   contours, validates component ancestry, applies variation, scales and
   hints. Phantom points participate in metrics. They are excluded from the
-  published outline. Design paths use font units and separate workspace
-  queried via `stt_path_scratch_layout`.
+  published outline. `stt_glyph_prepare_design` borrows the initialized
+  variation and CFF state through a stack copy, disconnects the VM and
+  uses identity scales. Use ordinary font scratch. The units tag travels
+  with retained copies and bitmap bounds reject design units. The private
+  auto-fitter loader keeps the raster target for its final scaled result.
+  The one-shot `stt_design_path` may initialize a temporary font and uses
+  separate workspace queried via `stt_path_scratch_layout`. Round variation
+  scratch up to glyph alignment before advertising its capacity.
 - **VARC.** `varc.c` uses private record, variation-store, condition and
   transform helpers from `ttvarc.c`. A traversal holds its own ancestry
   and scratch cursor. Restore the cursor after each component. Compose

@@ -10,6 +10,35 @@ and checks its digest. Without it, CMake omits that test.
 Issue 1441 requires HarfBuzz. With dynamic loading, CTest reports the test
 as skipped if the runtime library is unavailable.
 
+## Design glyphs and metrics
+
+`ctest --test-dir build/reference -R statelesstype-design --output-on-failure`
+compares every glyph with FreeType, including outline commands, implied
+midpoints, horizontal metrics, axis flags, names, instance coordinates and
+MVAR. Supply additional files directly to `build/reference/tests/test-design`.
+The generated design.ttf exercises a hidden axis, the optional PostScript
+name, all nine MVAR tags and an odd maxPoints scratch boundary. Each
+coordinate set uses a fresh FreeType face. SitkaVF.ttf selects the specific
+optical size and weight in the msdfgen report for its third pass.
+
+## CMake consumption
+
+The separate C++-only project under `tests/consumer` checks embedding
+alongside a preexisting freetype target and static or shared package use.
+Use fresh directories. For shared installations add `-DEXPECT_SHARED=ON`
+to the last configure command. Pass any additional Brotli dependency
+prefix via the environment.
+
+```sh
+cmake -S tests/consumer -B build/embed -DEMBED=ON
+cmake --build build/embed
+ctest --test-dir build/embed --output-on-failure
+cmake --install build/reference --prefix "$PWD/build/installed"
+cmake -S tests/consumer -B build/use -DCMAKE_PREFIX_PATH="$PWD/build/installed"
+cmake --build build/use
+ctest --test-dir build/use --output-on-failure
+```
+
 ## Parallel use and allocations
 
 `statelesstype-stress` exercises the production library. `statelesstype-heap`

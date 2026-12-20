@@ -54,8 +54,8 @@ ft_fonts(issue-1494.otf issue-1494/make-fonts.py)
 ft_regression(issue-1494 issue-1494.otf)
 
 # This test deliberately links only StatelessType.
-add_custom_command(OUTPUT outlines.ttf advances.ttf
-  COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/stt/make-font.py" outlines.ttf advances.ttf
+add_custom_command(OUTPUT outlines.ttf advances.ttf design.ttf
+  COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/stt/make-font.py" outlines.ttf advances.ttf design.ttf
   DEPENDS stt/make-font.py issue-1441/make-fonts.py VERBATIM)
 add_custom_command(OUTPUT cubic.otf
   COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/issue-1494/make-fonts.py" cubic.otf --cubic
@@ -72,7 +72,7 @@ find_package(OpenMP QUIET COMPONENTS C)
 if(OpenMP_C_FOUND)
   target_link_libraries(test-stt PRIVATE OpenMP::OpenMP_C)
 endif()
-if(WIN32 AND BUILD_SHARED_LIBS)
+if(WIN32 AND STT_BUILD_SHARED)
   add_custom_command(TARGET test-stt POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
       "$<TARGET_FILE:statelesstype>" "$<TARGET_FILE_DIR:test-stt>" VERBATIM)
@@ -159,7 +159,14 @@ if(PNG_FOUND)
 endif()
 
 add_test(NAME statelesstype-strikes COMMAND test-strikes strikes.ttf strikes-color.ttf strikes-apple.ttf strikes-only.ttf)
-if(WIN32 AND BUILD_SHARED_LIBS)
+add_executable(test-design stt/design.c design.ttf)
+target_link_libraries(test-design PRIVATE statelesstype freetype)
+target_compile_features(test-design PRIVATE c_std_99)
+add_dependencies(test-design test-stt)
+add_test(NAME statelesstype-design COMMAND test-design design.ttf outlines.ttf advances.ttf
+  cubic.otf issue-1488-1000.otf)
+
+if(WIN32 AND (BUILD_SHARED_LIBS OR STT_BUILD_SHARED))
   # Load the DLLs built here even when another FreeType is on PATH.
   if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.22)
     get_property(regressions DIRECTORY PROPERTY TESTS)

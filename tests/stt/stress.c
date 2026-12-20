@@ -61,6 +61,11 @@ static int draw(const stt_glyph *g, unsigned phase, stt_memory scratch, unsigned
 static int execute(job *w)
 {
     memset(w->prepare.data, 37+w->lane, w->prepare.bytes);
+    stt_face_info info;
+    const stt_glyph *design;
+    if (stt_font_design_properties(w->font,&info) ||
+        stt_glyph_prepare_design(w->font,w->id,w->prepare,&design) ||
+        stt_glyph_units(design) != STT_FONT_UNITS) return 1;
     memset(w->raster.data, 71+w->lane, w->raster.bytes);
     for (unsigned i = 0; i < w->rounds; ++i) {
         const stt_glyph *g;

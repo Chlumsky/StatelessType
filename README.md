@@ -113,8 +113,54 @@ between fonts. Unscaled paths accept the same axis array directly.
 
 The decoder handles avar segment maps and version 2 adjustments, gvar
 outlines and components, cvar control values, HVAR and VVAR advances,
-and MVAR ascender, descender and line gap deltas. Vertical advances feed
+and MVAR deltas for line metrics, underline, strikeout, x-height and cap
+height. Vertical advances feed
 the interpreter. The public glyph metrics describe horizontal layout.
+
+Each `stt_axis` exposes its `name_id` and raw `flags` including
+`STT_AXIS_HIDDEN`. Enumerate the file's actual named styles with
+`stt_named_instance_count` and zero-based `stt_named_instance_at`. Supply
+an array of `stt_axis_count(face)` tagged values to receive coordinates
+suitable for a font configuration. For names alone pass NULL and zero.
+Resolve the returned IDs through `stt_name_at`. A missing PostScript
+name uses 0xffff. A default style is never synthesized.
+
+## Unscaled geometry and FreeType migration
+
+For an atlas generator, create one immutable font per set of coordinates
+with `stt_font_create(face, stt_design_config(axes, count), &font)` or use
+the same config with the layout/init pair. Pass NULL and zero for defaults.
+A regular sized font also works. Allocate `stt_font_scratch_bytes(font)`
+bytes per worker, then reuse the block for each call.
+
+```c
+stt_status read_design(const stt_font *font, stt_glyph_id id, stt_memory work,
+                       stt_path_sink sink, void *user, int32_t *advance)
+{
+    const stt_glyph *g;
+    stt_status rc = stt_glyph_prepare_design(font, id, work, &g);
+    if (rc) return rc;
+    *advance = stt_glyph_metrics(g).advance_x;
+    return stt_glyph_outline(g, sink, user);
+}
+```
+
+- Like `FT_LOAD_NO_SCALE`, paths and advances use integer font units,
+  including integer implied midpoints. Do not divide by 64. Use
+  `stt_glyph_units(g)` to distinguish `STT_FONT_UNITS` from
+  `STT_PIXELS_26_6`. Design glyphs follow the same scratch, retry and
+  copy rules. Prepare a pixel glyph for bitmap output.
+- `stt_font_design_properties(font, &info)` applies MVAR in font units.
+  The underline value is the top edge. For FreeType's center convention
+  use `info.underline_position - info.underline_thickness / 2` with integer
+  division. `stt_face_properties` always returns defaults.
+- Clamp each requested axis to its declared range before setup if you
+  want FreeType's behavior. StatelessType reports `STT_BAD_AXIS` otherwise.
+- `STT_CLOSE` implies a straight edge back to the contour start when needed.
+  For an explicit segment list, add that edge if the last endpoint differs
+  from the start. A final curve may already have returned there.
+- Use `stt_design_kerning` for unscaled legacy pair adjustments. See
+  the format list above for the modern OpenType scope and optional WOFF 2.
 
 ## Preparing a glyph
 
@@ -386,10 +432,34 @@ faces use the face-level strike calls without creating a scalable font.
 
 ## Build and test
 
-Default CMake builds and installs contain StatelessType. The `freetype`
-target can still be built explicitly. Set `STT_BUILD_REFERENCE=ON` to
-include it in the default build and install. Tests build the reference
-as needed.
+StatelessType 0.1.0 uses CMake 3.13+ and a C99 compiler. The public
+header defines `STT_VERSION_MAJOR`, `STT_VERSION_MINOR`, `STT_VERSION_PATCH`
+and packed `STT_VERSION` (0x000100). Recompile existing consumers.
+
+For a C++ application embedding the source as a static library:
+
+```cmake
+set(STT_BUILD_SHARED OFF)
+add_subdirectory(external/StatelessType EXCLUDE_FROM_ALL)
+target_link_libraries(myapp PRIVATE StatelessType::StatelessType)
+```
+
+`STT_BUILD_SHARED` defaults to the initial value of `BUILD_SHARED_LIBS`.
+The target propagates include paths and DLL import definitions. Only
+`STT_BUILD_REFERENCE=ON` or `FT_BUILD_TESTS=ON` configures the FreeType
+targets and their dependencies. CPack runs only at the top level.
+
+`STT_INSTALL` defaults on for standalone builds and off as a subdirectory.
+For an installed package run `cmake --install build/release --prefix <prefix>`
+after building, then configure the consumer with `CMAKE_PREFIX_PATH` pointing
+at that prefix and any external Brotli installation. A parent exporting a
+static library can use a separate installed STT package and call
+`find_dependency(StatelessType 0.1 CONFIG)` in its package config.
+
+```cmake
+find_package(StatelessType 0.1 CONFIG REQUIRED)
+target_link_libraries(myapp PRIVATE StatelessType::StatelessType)
+```
 
 | CMake setting | StatelessType WOFF 2 behavior |
 |---|---|

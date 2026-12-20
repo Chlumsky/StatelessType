@@ -1,3 +1,63 @@
+# StatelessType 0.1.0 integration checks
+
+The updated suite passed 16/16 without skips in each configuration.
+Windows x64 used MSVC static and shared with Brotli, a shared STT with a
+static reference, static STT without Brotli, MSVC AddressSanitizer and
+Clang. Ubuntu x86-64 under WSL used GCC static and shared with Brotli.
+Native stress and heap runs used 2,500 rounds per lane on the Release
+MSVC and GCC builds. ASan and Clang used the default count.
+
+## Design-unit comparisons
+
+The new [design regression](../tests/README.md) compared 299,901 local
+glyph/coordinate cases with the in-tree FreeType reference across ten
+files. All path commands, advances and bearings matched after normalizing
+the final contour edge to CLOSE. Design results from the unhinted config
+and a 16.671875 PPEM native LCD-V font were byte-identical. This includes
+37,761 cases on Windows and 262,140 on face zero of four Noto collections
+under Linux. Generated CTest fixtures are additional. Reproduce in Release
+with the commands below, using the corresponding local build directory.
+
+```sh
+build/ms-static/tests/test-design.exe C:/Windows/Fonts/SitkaVF.ttf C:/Windows/Fonts/bahnschrift.ttf C:/Windows/Fonts/arial.ttf C:/Windows/Fonts/cambria.ttc C:/Windows/Fonts/ACaslonPro-Regular.otf C:/Windows/Fonts/AdobeGothicStd-Bold.otf
+build/p8-linux-OFF/tests/test-design /usr/share/fonts/opentype/noto/*CJK*.ttc
+```
+
+For SitkaVF at weight 600, optical size 30 clamps to 27.5 in the local
+font. STT requires explicit clamping. The varied post top edge is −106,
+thickness 71 and FreeType center −141. Defaults remain −154, 102 and −205.
+The test also covers glyph 560 at the axis maxima, which exposed rounding
+down of the recommended scratch capacity for odd point counts. The
+generated fixture reproduces the boundary independently of Sitka.
+
+## Pinned comparisons and package checks
+
+Rebuilt both pinned probes and the STT candidate with Brotli. All compared
+records matched. The design pass now checks unscaled advances in addition
+to paths. Use the phase 8 commands below with the six Windows fonts above
+plus the 20 KaTeX WOFF 2 files, or with the four Linux TTCs. The variation
+pass includes only fonts exposing public axes. Counts overlap across modes.
+
+| Pass | Windows, 43 files | Linux, 21 files |
+|---|---:|---:|
+| Unhinted geometry, design and scaled | 12,480 | 3,328 |
+| Native hinting | 46,800 | 12,480 |
+| Forced auto | 46,800 | 12,480 |
+| Darkening with TrueType controls | 46,800 | 12,480 |
+| Variable coordinates | 25,023 on 11 files | 9,291 on 9 files |
+
+The shared install checks verified 66 public symbols and C and C++
+consumers on both systems. C++-only CMake consumers ran against the
+embedded static library with a preexisting freetype target, and against
+static and shared installed packages. Static package tests included
+Brotli rediscovery using just the C++ compiler. Windows additionally
+verified an installed archive with Brotli disabled and standalone
+builds and installs with and without the reference target.
+
+These are engine and consumer checks. Downstream msdfgen atlas generation
+and macOS execution remain unverified. Earlier sections below describe
+historical versions of the suite.
+
 # Phase 8 stabilization
 
 All 15 CTest cases passed without skips in each of seven Windows x64

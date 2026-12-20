@@ -52,18 +52,24 @@ mark_as_advanced(BROTLIDEC_COMMON_LIBRARY)
 # Header/library presence alone can leave a static decoder with unresolved
 # common symbols. Verify a consumer can link the decoder before enabling it.
 if(BROTLIDEC_INCLUDE_DIRS AND BROTLIDEC_LIBRARIES)
-  include(CheckCSourceCompiles)
   include(CMakePushCheckState)
   cmake_push_check_state(RESET)
   set(CMAKE_REQUIRED_INCLUDES "${BROTLIDEC_INCLUDE_DIRS}")
   set(CMAKE_REQUIRED_LIBRARIES "${BROTLIDEC_LIBRARIES}")
   unset(BROTLIDEC_LINKS CACHE)
-  check_c_source_compiles("#include <brotli/decode.h>
+  set(_brotli_probe "#include <brotli/decode.h>
     int main(void) {
       BrotliDecoderState *s = BrotliDecoderCreateInstance(0, 0, 0);
       BrotliDecoderDestroyInstance(s);
       return 0;
-    }" BROTLIDEC_LINKS)
+    }")
+  if(CMAKE_C_COMPILER_LOADED)
+    include(CheckCSourceCompiles)
+    check_c_source_compiles("${_brotli_probe}" BROTLIDEC_LINKS)
+  else()
+    include(CheckCXXSourceCompiles)
+    check_cxx_source_compiles("${_brotli_probe}" BROTLIDEC_LINKS)
+  endif()
   cmake_pop_check_state()
 endif()
 

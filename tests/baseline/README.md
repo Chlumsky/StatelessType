@@ -11,7 +11,9 @@ for that pass alone. Reports go to `build/baseline/metadata.json`.
 The independent geometry pass starts from the same font bytes on both sides.
 Run `python -B tests/baseline/run.py --geometry-only` with optional font
 paths to save `build/baseline/geometry.json`. It samples up to 128 glyph IDs
-and ten code points per file on face zero. It checks path commands in design
+and ten code points per file on face zero. The design pass compares
+`stt_glyph_prepare_design` advances with `FT_LOAD_NO_SCALE` and normalizes
+the final contour edge to CLOSE. It checks path commands in design
 units and at 9, 16.5 and 32 PPEM, horizontal advances, bearings, bitmap bounds
 and grayscale coverage with a signed XY offset. Both engines use unhinted
 outlines at default axis coordinates. This pass covers glyf, CFF and CFF2

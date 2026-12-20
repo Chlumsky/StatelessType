@@ -64,36 +64,35 @@ int geometry(const unsigned char *data, long bytes, int hint, int variant, int a
         OK(stt_axis_at(face, i, &a));
         values[i] = (stt_axis_value){a.tag, setting(a.minimum, a.maximum, variant)};
     }
-    stt_layout layout;
-    OK(stt_path_scratch_layout(face, &layout));
-    stt_memory work = {malloc(layout.bytes), layout.bytes};
+    stt_memory work = {0};
     unsigned count = stt_glyph_count(face);
     for (unsigned s = hint ? 1 : 0; s < sizeof(sizes)/sizeof(*sizes); ++s) {
         const stt_font *font = NULL;
         const stt_target targets[] = { STT_GRAY, STT_GRAY, STT_MONO, STT_LCD_H, STT_LCD_V, STT_LIGHT };
         stt_font_config cfg = { .ppem_y = sizes[s], .hint = autofit == 1 ? STT_HINT_AUTO : hint ? STT_HINT_NATIVE : STT_HINT_NONE,
                                 .target = targets[hint], .cff_stem_darkening = autofit == 2, .axes = values, .axis_count = axes };
-        if (s) {
-            OK(stt_font_create(face, cfg, &font));
-            if (variant) {
-                stt_line_metrics lines;
-                OK(stt_font_metrics(font, &lines));
-                printf("lines %d %d %d\n", lines.ascender, lines.descender, lines.line_height);
-            }
-            work.bytes = stt_font_scratch_bytes(font);
-            work.data = realloc(work.data, work.bytes);
-            if (!work.data) exit(1);
+        if (!s) cfg = stt_design_config(values, axes);
+        OK(stt_font_create(face, cfg, &font));
+        if (s && variant) {
+            stt_line_metrics lines;
+            OK(stt_font_metrics(font, &lines));
+            printf("lines %d %d %d\n", lines.ascender, lines.descender, lines.line_height);
         }
+        work.bytes = stt_font_scratch_bytes(font);
+        work.data = realloc(work.data, work.bytes);
+        if (!work.data) exit(1);
         for (unsigned i = 0; i < 128 + sizeof(chars)/sizeof(*chars); ++i) {
             unsigned id = i < 128 ? i * (count < 128 ? 1 : count / 128)
                                   : stt_glyph_index(face, chars[i - 128]);
             if (id >= count) continue;
             printf("case gid=%u ppem26_6=%d\n", id, sizes[s]);
+            const stt_glyph *g;
             if (!s) {
-                OK(stt_design_path(face, values, axes, id, work, emit, NULL));
+                OK(stt_glyph_prepare_design(font, id, work, &g));
+                printf("advance %d\n", stt_glyph_metrics(g).advance_x);
+                OK(stt_glyph_outline(g, emit, NULL));
                 continue;
             }
-            const stt_glyph *g;
             OK(stt_glyph_prepare(font, id, work, &g));
             stt_metrics m = stt_glyph_metrics(g);
             printf("metrics %d %d %d %d\n", m.advance_x, m.advance_y, m.bearing_x, m.bearing_y);
@@ -233,6 +232,7 @@ int geometry(const unsigned char *data, long bytes, int hint, int variant, int a
             OK(FT_Load_Glyph(face, id, flags | (autofit == 1 ? FT_LOAD_FORCE_AUTOHINT : FT_LOAD_NO_AUTOHINT) | FT_LOAD_NO_BITMAP |
                              (s ? 0 : FT_LOAD_NO_SCALE)));
             FT_GlyphSlot slot = face->glyph;
+            if (!s) printf("advance %ld\n", slot->advance.x);
             if (s) printf("metrics %ld %ld %ld %ld\n", slot->advance.x, slot->advance.y,
                           slot->metrics.horiBearingX, slot->metrics.horiBearingY);
             sink state = {0};

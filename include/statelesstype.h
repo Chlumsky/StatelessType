@@ -5,8 +5,15 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#define STT_VERSION_MAJOR 0
+#define STT_VERSION_MINOR 1
+#define STT_VERSION_PATCH 0
+#define STT_VERSION ((STT_VERSION_MAJOR << 16) | (STT_VERSION_MINOR << 8) | STT_VERSION_PATCH)
+
 #if defined(STT_BUILD_SHARED) && defined(_WIN32)
 #define STT_API __declspec(dllexport)
+#elif defined(STT_USE_SHARED) && defined(_WIN32)
+#define STT_API __declspec(dllimport)
 #elif defined(STT_BUILD_SHARED) && (defined(__GNUC__) || defined(__clang__))
 #define STT_API __attribute__((visibility("default")))
 #else
@@ -39,7 +46,13 @@ typedef struct { void *data; size_t bytes; } stt_memory;
 typedef struct { size_t bytes, alignment; } stt_layout;
 typedef struct { stt_px x, y; } stt_offset;
 typedef struct { stt_tag tag; stt_fixed value; } stt_axis_value;
-typedef struct { stt_tag tag; stt_fixed minimum, default_value, maximum; } stt_axis;
+enum { STT_AXIS_HIDDEN = 1 };
+typedef struct {
+    stt_tag tag;
+    stt_fixed minimum, default_value, maximum;
+    uint16_t flags, name_id;
+} stt_axis;
+typedef struct { uint16_t name_id, postscript_name_id; } stt_named_instance;
 
 /* DEFAULT selects TrueType v40 or the Adobe CFF hinter. AUTO forces the
    built-in auto-fitter with cmap-based script classification.
@@ -91,6 +104,15 @@ STT_API size_t stt_axis_count(const stt_face *);
 STT_API stt_status stt_axis_at(const stt_face *, size_t index, stt_axis *out);
 STT_API stt_status stt_table(const stt_face *, stt_tag, stt_bytes *out);
 typedef struct { stt_px ascender, descender, line_height; } stt_line_metrics;
+/* Configuration for design extraction. The returned config borrows axes
+   until font initialization copies them. Out-of-range values are rejected. */
+STT_API stt_font_config stt_design_config(const stt_axis_value *axes, size_t count);
+/* Enumerate fvar records in file order, without synthesizing a default.
+   Resolve name IDs with stt_name_at. Missing PostScript name ID is 0xffff.
+   Supply stt_axis_count(face) entries, or NULL and zero for names alone. */
+STT_API size_t stt_named_instance_count(const stt_face *);
+STT_API stt_status stt_named_instance_at(const stt_face *, size_t index, stt_named_instance *out,
+                                         stt_axis_value *axes, size_t capacity);
 /* Settings include all axes in file order. The returned array borrows the font. */
 STT_API stt_font_config stt_font_settings(const stt_font *);
 /* Includes applicable MVAR line metric deltas. */
@@ -110,6 +132,10 @@ typedef struct {
     int italic, bold, fixed_pitch, has_kerning, has_vertical_metrics;
 } stt_face_info;
 STT_API stt_status stt_face_properties(const stt_face *, stt_face_info *out);
+
+/* Design units at the font's axis coordinates. MVAR adjusts line metrics,
+   underline, strikeout, x-height and cap height. Same post top-edge convention. */
+STT_API stt_status stt_font_design_properties(const stt_font *, stt_face_info *out);
 
 /* Localized SFNT name records in file order. Text borrows the face and
    retains its original encoding (usually UTF-16BE), without a terminator. */
@@ -170,7 +196,7 @@ STT_API size_t stt_glyph_bytes(const stt_glyph *glyph);
    the containing storage only after all readers finish. */
 STT_API const stt_glyph *stt_glyph_copy(stt_memory destination, const stt_glyph *source);
 
-/* Tight outline bounds in 26.6 pixels, Y up, with FreeType's curve rounding.
+/* Tight outline bounds in glyph units, Y up, with FreeType's curve rounding.
    Empty outlines give zeroes. Use bitmap bounds for allocating raster tiles. */
 typedef struct { stt_point min, max; } stt_box;
 STT_API stt_status stt_glyph_outline_bounds(const stt_glyph *, stt_box *out);
@@ -180,17 +206,17 @@ STT_API stt_status stt_glyph_outline_bounds(const stt_glyph *, stt_box *out);
    independent of source, with the same target. On failure *out is NULL.
    Bearings on changed outlines are the control box left and top.
    Matrix rows are 16.16. Apply the matrix to points and advance, then
-   translate only the points by delta (26.6 pixels). */
+   translate only the points by delta (glyph units). */
 typedef struct { stt_fixed xx, xy, yx, yy; } stt_matrix;
 STT_API stt_status stt_glyph_transform(stt_memory destination, const stt_glyph *source,
                                stt_matrix matrix, stt_offset delta, const stt_glyph **out);
-/* FreeType outline emboldening. Signed strengths in 26.6 pixels are halved
+/* FreeType outline emboldening. Signed strengths in glyph units are halved
    toward zero internally. Preserve the advance for caller-controlled spacing.
    A nonempty outline with no winding returns STT_BAD_GLYPH for nonzero growth. */
 STT_API stt_status stt_glyph_embolden(stt_memory destination, const stt_glyph *source,
                               stt_px x_strength, stt_px y_strength, const stt_glyph **out);
 
-/* Stroke after hinting. Radius is half the stroke width in 26.6 pixels.
+/* Stroke after hinting. Radius is half the stroke width in glyph units.
    The 16.16 miter limit is a multiple of radius, clamped to at least 1.
    Variable miters clip at the limit. Fixed miters switch to bevel.
    Radius must be nonnegative. Input coordinates, radius and effective
@@ -351,17 +377,27 @@ STT_API size_t stt_font_scratch_bytes(const stt_font *font);
 STT_API stt_status stt_glyph_prepare(const stt_font *font, stt_glyph_id id,
                              stt_memory scratch, const stt_glyph **out);
 
-/* Horizontal layout in 26.6 pixels. Only a transform can produce advance_y. */
+/* Unscaled, unhinted outline and advance at the font's variation settings.
+   Ignores pixel size, hinting and target. Same scratch and copy lifetime as
+   stt_glyph_prepare. Use for geometry, not direct pixel rasterization.
+   Both outline coordinates and metrics are integers in font units. */
+STT_API stt_status stt_glyph_prepare_design(const stt_font *font, stt_glyph_id id,
+                                            stt_memory scratch, const stt_glyph **out);
+typedef enum { STT_PIXELS_26_6, STT_FONT_UNITS } stt_units;
+STT_API stt_units stt_glyph_units(const stt_glyph *);
+
+/* Horizontal layout in the glyph's units. Only a transform can produce advance_y. */
 typedef struct { stt_px advance_x, advance_y, bearing_x, bearing_y; } stt_metrics;
 STT_API stt_metrics stt_glyph_metrics(const stt_glyph *);
 
 /* One callback per segment. Points end with the endpoint, preceded by
-   zero, one or two controls. CLOSE has no points. Return zero to cancel.
+   zero, one or two controls. CLOSE has no points and implies the final
+   straight edge to the start when needed. Return zero to cancel.
    The point array is borrowed only for the duration of the callback. */
 typedef enum { STT_MOVE, STT_LINE, STT_QUAD, STT_CUBIC, STT_CLOSE } stt_verb;
 
 typedef int (*stt_path_sink)(void *user, stt_verb, const stt_point *points);
-STT_API stt_status stt_glyph_outline(const stt_glyph *, stt_path_sink, void *user); /* 26.6 px */
+STT_API stt_status stt_glyph_outline(const stt_glyph *, stt_path_sink, void *user); /* glyph units */
 /* Unscaled and unhinted, independent of PPEM. Coordinates in font units.
    This operation needs no scaled font. */
 STT_API stt_status stt_path_scratch_layout(const stt_face *, stt_layout *recommended);

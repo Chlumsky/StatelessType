@@ -1,4 +1,9 @@
-# Phase 8 stabilization checkpoint
+# StatelessType 0.1.0 integration checkpoint
+
+The [design-unit API and CMake migration](../README.md#unscaled-geometry-and-freetype-migration)
+address the msdfgen report. Rebuild consumers because `stt_axis` grew and
+the opaque storage layouts changed. No changes were made to msdfgen.
+The next downstream check is a regenerated atlas and JSON using the new API.
 
 Windows x64 and Linux x86-64 builds and comparisons are verified.
 **macOS verification remains open.** See [measurements and reproduction](VALIDATION.md).
@@ -8,10 +13,9 @@ Recompile users of the experimental API. No stable binary ABI has been declared.
 
 1. Read [AGENTS.md](../AGENTS.md), [the header](../include/statelesstype.h)
    and [internals](INTERNALS.md). Use [the working atlas example](../examples/atlas.c).
-2. Inspect Git status including untracked files. At this checkpoint HEAD was
-   upstream FreeType 2.15.0, `e907734096c3c0d4c6eff8774e71d28338d059b7`.
-   The fork lived in the working tree. A fresh checkout of that hash contains
-   the reference only. Keep the pin in `tests/baseline/build.py` independent
+2. Inspect Git status including untracked files. The integration
+   work started from `320beb350`. The reference is upstream FreeType 2.15.0,
+   `e907734096c3c0d4c6eff8774e71d28338d059b7`. Keep the pin in `tests/baseline/build.py` independent
    of future fork commits. In the Windows sandbox, if Git reports a repository
    ownership mismatch, use `git --git-dir=.git --work-tree=. status --short`
    from this root. Avoid global trust configuration changes.
@@ -102,7 +106,7 @@ Run `sh tests/scripts/check-macos.sh` on macOS with the [runner prerequisites](.
 Record the machine, skips, CTest and pinned comparison counts. A macOS
 runner was unavailable for this checkpoint. The installed shared API now
 exports only the declared functions. Consumers of private symbols must
-migrate. Recheck packaging from a clean checkout after the fork is committed.
+migrate. Recheck packaging from a clean checkout when publishing a release.
 Defer optimization of forced auto, CFF2 component overrides and small raster
 cases. Keep the comparison harness.
 
@@ -130,7 +134,7 @@ ctest --test-dir build/checkpoint-shared --output-on-failure
 
 For fast iteration add `-R statelesstype` to CTest. The main test links STT
 alone and includes the example. The strike comparison also links the local
-FreeType build. For all fifteen tests see [fixture prerequisites](../tests/README.md).
+FreeType build. For all sixteen tests see [fixture prerequisites](../tests/README.md).
 The external issue-1063 font is ignored by Git. Download it before configuring
 if desired. On Windows put the HarfBuzz runtime directory on PATH for 1441.
 Check the skip list. The stress and heap tests use native threads even without OpenMP.
@@ -159,7 +163,7 @@ investigate every discrepancy before changing expected outputs.
 
 ## Verification record
 
-See [VALIDATION.md](VALIDATION.md) for the phase 8 checks, phase 7 comparison matrix,
+See [VALIDATION.md](VALIDATION.md) for the integration checks, phase 8 checks, phase 7 comparison matrix,
 timings, known regressions and skipped coverage. The earlier raw-strike
 survey matched 329,400 images on 12 Windows files with a local harness.
 The portable test now also covers compound, PNG, sbix and color cases.

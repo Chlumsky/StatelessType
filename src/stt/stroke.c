@@ -73,6 +73,7 @@ static stt_status publish(const stt_glyph *src, FT_Stroker core, int side,
     stt_outline shape = {points, tags, ends, (uint16_t)n, (uint16_t)count, 0};
     stt_status rc = stt_outline_prepare(&shape, src->target, dst, out);
     if (rc) return rc;
+    g->units = src->units;
     g->metrics.advance_x = src->metrics.advance_x;
     g->metrics.advance_y = src->metrics.advance_y;
     return STT_OK;

@@ -138,3 +138,29 @@ if len(sys.argv) > 2:
     avar = struct.pack(">I", 0x20000) + tables[b"avar"][4:]
     tables[b"avar"] = avar + struct.pack(">II", 0, len(avar) + 8) + store
     Path(sys.argv[2]).write_bytes(writer["pack_font"](tables))
+
+if len(sys.argv) > 3:
+    # An odd maxPoints tests the exact varied scratch recommendation.
+    last = simple([(10*i, 200*(i%2), 1) for i in range(65)])
+    glyf[offsets[-2]*2:] = last + bytes(len(last)%2)
+    offsets[-1] = len(glyf)//2
+    tables[b"loca"] = struct.pack(">15H", *offsets)
+    tables[b"maxp"] = tables[b"maxp"][:6] + struct.pack(">H",65) + tables[b"maxp"][8:]
+    # Hidden weight axis and a named instance with an optional PS name.
+    tables[b"fvar"] = struct.pack(">I6H4s3iHHHHiH", 0x10000, 16, 2, 1, 20, 1, 10,
+                                  b"wght", 100 << 16, 400 << 16, 900 << 16,
+                                  1, 256, 257, 0, 900 << 16, 258)
+    os2 = bytearray(96)
+    struct.pack_into(">H", os2, 0, 4)
+    struct.pack_into(">hh", os2, 26, 22, 210)
+    struct.pack_into(">hh", os2, 86, 450, 700)
+    tables[b"OS/2"] = os2
+    tables[b"post"] = struct.pack(">Iihh", 0x30000, 0, -154, 102) + bytes(20)
+    deltas = [(b"cpht", 7), (b"hasc", 100), (b"hdsc", -8), (b"hlgp", 5),
+              (b"stro", 12), (b"strs", 9), (b"undo", 48), (b"unds", -31), (b"xhgt", 21)]
+    records = b"".join(struct.pack(">4sHH", tag, 0, i) for i, (tag, _) in enumerate(deltas))
+    data = struct.pack(">4H", len(deltas), 1, 1, 0)
+    data += b"".join(struct.pack(">h", d) for _, d in deltas)
+    tables[b"MVAR"] = (struct.pack(">I4H", 0x10000, 0, 8, len(deltas), 12 + len(records))
+                       + records + store[:22] + data)
+    Path(sys.argv[3]).write_bytes(writer["pack_font"](tables))

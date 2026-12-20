@@ -56,9 +56,8 @@ static stt_status configure(const stt_face *face, stt_font_config cfg, stt_font 
     int64_t scale = ((int64_t)y * 65536 + face->upem / 2) / face->upem;
     int32_t a = face->ascender, b = face->descender, h = face->height;
     if (font) {
-        font->face = face;
+        *font = (stt_font){ .face = face };
         font->varied = changed;
-        font->asc_delta = font->desc_delta = font->gap_delta = 0;
         font->normalized = (long *)(coords + face->axes);
         if (changed) {
             stt_status rc = stt_normalize(font, coords);

@@ -1,0 +1,33 @@
+cmake_minimum_required(VERSION 3.13)
+project(Consumer LANGUAGES CXX)
+
+# Simulate a host that already builds FreeType and uses shared libraries.
+add_library(freetype INTERFACE)
+set(BUILD_SHARED_LIBS ON)
+if(EMBED)
+  set(STT_BUILD_SHARED OFF)
+  set(STT_DISABLE_BROTLI ON)
+  add_subdirectory(../.. stt EXCLUDE_FROM_ALL)
+  if(NOT BUILD_SHARED_LIBS OR TARGET freetype-interface OR EXISTS "${CMAKE_BINARY_DIR}/CPackConfig.cmake")
+    message(FATAL_ERROR "Subproject changed the parent build")
+  endif()
+else()
+  find_package(StatelessType 0.1 CONFIG REQUIRED)
+endif()
+
+get_target_property(kind StatelessType::StatelessType TYPE)
+if((EXPECT_SHARED AND NOT kind STREQUAL "SHARED_LIBRARY") OR
+   (NOT EXPECT_SHARED AND NOT kind STREQUAL "STATIC_LIBRARY"))
+  message(FATAL_ERROR "Unexpected StatelessType linkage: ${kind}")
+endif()
+add_executable(consumer main.cpp)
+target_link_libraries(consumer PRIVATE StatelessType::StatelessType)
+if(EXPECT_SHARED)
+  target_compile_definitions(consumer PRIVATE EXPECT_SHARED)
+  if(WIN32)
+    add_custom_command(TARGET consumer POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      "$<TARGET_FILE:StatelessType::StatelessType>" "$<TARGET_FILE_DIR:consumer>" VERBATIM)
+  endif()
+endif()
+enable_testing()
+add_test(NAME consume COMMAND consumer)
