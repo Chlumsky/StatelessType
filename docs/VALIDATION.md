@@ -1,3 +1,23 @@
+# Brotli configuration and relocation
+
+Windows x64 Ninja Multi-Config used the x64-windows-static vcpkg installation
+from the msdfgen integration. Debug linked the decoder and common libraries
+from debug/lib with /MTd. Release and RelWithDebInfo linked lib with /MT.
+The WOFF 2 fixture test passed in all three configurations using the
+vcpkg toolchain, config package discovery and manual fallback. The latter
+two ran with the debug prefix first. No LNK4098 warnings were observed.
+With only release archives available to the MSVC fallback, a multi-config
+build disabled optional support and rejected required support as intended.
+
+The [embedded export regression](../tests/README.md#embedded-brotli-export)
+passed in Debug and Release with vcpkg, fallback and an explicit provider.
+Ubuntu WSL passed the system-library and explicit-provider variants.
+Both hosts passed static and shared CTest and installed consumer checks.
+Windows also passed mixed linkage and STT Brotli disabled. The pinned
+Windows comparison matched 9,408 geometry and 35,280 native hinting cases
+across the 17 baseline files, three generated WOFF 2 inputs (square, cff2,
+collection) and 20 KaTeX WOFF 2 fonts. No engine source changed.
+
 # StatelessType 0.1.0 integration checks
 
 The updated suite passed 16/16 without skips in each configuration.
@@ -24,8 +44,8 @@ build/p8-linux-OFF/tests/test-design /usr/share/fonts/opentype/noto/*CJK*.ttc
 ```
 
 For SitkaVF at weight 600, optical size 30 clamps to 27.5 in the local
-font. STT requires explicit clamping. The varied post top edge is −106,
-thickness 71 and FreeType center −141. Defaults remain −154, 102 and −205.
+font. STT requires explicit clamping. The varied post top edge is âˆ’106,
+thickness 71 and FreeType center âˆ’141. Defaults remain âˆ’154, 102 and âˆ’205.
 The test also covers glyph 560 at the axis maxima, which exposed rounding
 down of the recommended scratch capacity for odd point counts. The
 generated fixture reproduces the boundary independently of Sitka.

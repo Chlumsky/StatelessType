@@ -17,6 +17,14 @@ regression:
     - cmake -S tests/consumer -B build/use-static -DCMAKE_PREFIX_PATH="$PWD/build/installed-static"
     - cmake -S tests/consumer -B build/use-shared -DCMAKE_PREFIX_PATH="$PWD/build/installed" -DEXPECT_SHARED=ON
     - for d in build/embed build/use-static build/use-shared; do cmake --build "$d" --parallel 2 && ctest --test-dir "$d" --output-on-failure || exit 1; done
+    - cmake -S tests/brotli -B build/host -DFIXTURE_DIR="$PWD/build/tests" -DPROVIDER=ON
+    - cmake --build build/host --parallel 2
+    - ctest --test-dir build/host --output-on-failure
+    - cmake --install build/host --prefix "$PWD/build/host/install"
+    - cp -R build/host/install build/relocated
+    - cmake -S tests/brotli -B build/host-use -DFIXTURE_DIR="$PWD/build/tests" -DPROVIDER=ON -DHOST_PREFIX="$PWD/build/relocated"
+    - cmake --build build/host-use --parallel 2
+    - ctest --test-dir build/host-use --output-on-failure
     - python -B tests/baseline/build.py --brotli
     - python -B tests/baseline/run.py build/tests/square.woff2 build/tests/cff2.woff2 build/tests/collection.woff2
     - python -B tests/baseline/run.py --variations-only

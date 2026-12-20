@@ -28,7 +28,7 @@ if(STT_CANDIDATE)
   target_compile_definitions(probe PRIVATE STT_COMPARE_API)
   target_link_libraries(probe PRIVATE statelesstype)
 endif()
-if(PROBE_BROTLI)
+if(PROBE_BROTLI AND NOT STT_CANDIDATE)
   # The pinned revision's finder only locates brotlidec. Static decoder
   # archives may also require the common Brotli library at final link.
   find_library(PROBE_BROTLI_COMMON NAMES brotlicommon)

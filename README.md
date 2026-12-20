@@ -467,10 +467,25 @@ target_link_libraries(myapp PRIVATE StatelessType::StatelessType)
 | `STT_DISABLE_BROTLI=ON` | Always omit WOFF 2 |
 | `STT_REQUIRE_BROTLI=ON` | Fail configuration if the decoder is unavailable |
 
-The build never downloads Brotli. Install its headers and libraries or
-point `CMAKE_PREFIX_PATH` at a local prefix. The finder looks for
-`brotli/decode.h`, `brotlidec` and, for static builds that need it,
-`brotlicommon`. The CMake target propagates static link requirements.
+The build never downloads Brotli. It accepts a target specified by
+`STT_BROTLI_TARGET`, then looks for existing decoder targets such as
+`Brotli::Decoder`, then checks the `unofficial-brotli` (vcpkg) and Brotli
+config packages. A parent can select any existing decoder target with
+`set(STT_BROTLI_TARGET MyPackage::Decoder)` before `add_subdirectory`.
+The target must supply headers and transitive dependencies.
+
+Without a package, point `CMAKE_PREFIX_PATH` at the installation prefix.
+The fallback searches for `brotli/decode.h`, `brotlidec` and
+`brotlicommon` by configuration. For MSVC generators building both
+Debug and Release, supply both sets of libraries (e.g. `debug/lib` and
+`lib`) or provide a target with the appropriate configuration mappings.
+A missing configuration disables automatic detection.
+
+The installed static STT package resolves Brotli on the consuming machine.
+When embedding with `STT_INSTALL=OFF` and exporting `statelesstype` yourself,
+your package must provide the same decoder target before loading its export.
+For vcpkg use `find_dependency(unofficial-brotli CONFIG)` from
+`CMakeFindDependencyMacro`. Manual discovery exports `Brotli::Decoder`.
 If linking an installed archive manually, supply these libraries at final
 link. Distribute any shared Brotli libraries required by your build.
 `FT_DISABLE_BROTLI` and `FT_REQUIRE_BROTLI` control the reference separately.

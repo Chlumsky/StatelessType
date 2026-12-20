@@ -85,7 +85,10 @@ for the focused regression. See [measurements](VALIDATION.md) for per-pass
 coverage and the slower CFF2 override case. Older entries describing
 skipped VARC comparisons are historical.
 
-WOFF 2 is optional. The independent `STT_DISABLE_BROTLI` and
+WOFF 2 is optional. Brotli discovery accepts `STT_BROTLI_TARGET`, recognizes
+vcpkg targets and falls back to configuration-specific imports. Keep static
+parent exports free of machine paths. See the [relocation test](../tests/README.md#embedded-brotli-export).
+The independent `STT_DISABLE_BROTLI` and
 `STT_REQUIRE_BROTLI` options mirror the reference options. The default
 build and install contain STT. `STT_BUILD_REFERENCE=ON` includes the
 reference as well. Keep the pinned oracle and license files.

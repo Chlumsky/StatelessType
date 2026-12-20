@@ -67,6 +67,30 @@ shell runner. The script runs both linkages, the install check and both
 reference probes against the candidate. The external issue-1063 fixture
 remains optional. Check the configure output for omitted tests.
 
+## Embedded Brotli export
+
+After building `test-stt-woff2` in build/reference, use a fresh pair of
+build directories to check a parent-owned static export. Add
+`-DPROVIDER=ON` to both configurations to test an explicit target override.
+Use `-G "Ninja Multi-Config"` and repeat build, install and test with
+Debug and Release for a multi-configuration prefix. Match the MSVC runtime
+to the triplet. Use the same Brotli provider on both sides.
+
+```sh
+cmake -S tests/brotli -B build/host -DFIXTURE_DIR="$PWD/build/reference/tests"
+cmake --build build/host
+ctest --test-dir build/host --output-on-failure
+cmake --install build/host --prefix "$PWD/build/host/install"
+cp -R build/host/install build/relocated
+cmake -S tests/brotli -B build/host-use -DHOST_PREFIX="$PWD/build/relocated" -DFIXTURE_DIR="$PWD/build/reference/tests"
+cmake --build build/host-use
+ctest --test-dir build/host-use --output-on-failure
+```
+
+The consumer verifies the exported link interface and decodes all four
+WOFF 2 fixtures. To exercise manual discovery with a vcpkg prefix, add
+`-DCMAKE_DISABLE_FIND_PACKAGE_unofficial-brotli=ON` to both configure calls.
+
 ## WOFF 2
 
 `statelesstype-woff2` builds four fixtures with a Python-only stored Brotli
