@@ -21,6 +21,25 @@ name, all nine MVAR tags and an odd maxPoints scratch boundary. Each
 coordinate set uses a fresh FreeType face. SitkaVF.ttf selects the specific
 optical size and weight in the msdfgen report for its third pass.
 
+## Damaged fonts
+
+`statelesstype-damaged` compares 55 fonts to FreeType, each with one defect
+or a rare but valid structure. It checks acceptance, glyph counts, the
+character map, line metrics, underline and OS/2 metrics, and advances and
+outlines of all glyphs, unhinted, native and in design units,
+at up to four coordinate sets. Statuses must agree for glyphs that fail.
+Further checks cover repeated axis tags, auto-hinter setup in caller
+storage and sbix origins. Configure with `-DFT_DISABLE_HARFBUZZ=ON` to
+include auto-hinted outlines. FreeType's HarfBuzz support classifies
+glyphs differently. Run one case by name from the test build directory:
+
+```sh
+./test-damaged damaged.bin cmap-overlap
+```
+
+When fixing a difference, add a case to `tests/stt/make-damaged.py`. Pass
+the generator a directory as the fifth argument to save individual fonts.
+
 ## CMake consumption
 
 The separate C++-only project under `tests/consumer` checks embedding

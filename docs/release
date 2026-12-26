@@ -15,15 +15,7 @@ How to prepare a new release
 
 . docs/VERSIONS.TXT: Document changed `version_info`.
 
-. Update the 'dlg' submodule with
-
-    git submodule foreach git pull origin master
-
-. Copy the submodule code with
-
-    make copy_submodule
-
-  and run
+. Run
 
     make distclean && make devel && make
     make distclean && make devel && make multi

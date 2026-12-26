@@ -3,7 +3,13 @@
 The [design-unit API and CMake migration](../README.md#unscaled-geometry-and-freetype-migration)
 address the msdfgen report. Rebuild consumers because `stt_axis` grew and
 the opaque storage layouts changed. No changes were made to msdfgen.
-The next downstream check is a regenerated atlas and JSON using the new API.
+The maintainer has since generated an MSDF atlas with it successfully.
+
+Most fonts with damaged tables now load like in FreeType, and an audit over
+3,900 local fonts led to fixes for auto-hinter setup, mixed CFF/glyf fonts,
+sbix placement, repeated axis tags and avar mappings to the default. See
+[the record](VALIDATION.md#damaged-fonts-and-corpus-audit). No declarations
+changed, but recompile because the opaque face layout did.
 
 Windows x64 and Linux x86-64 builds and comparisons are verified.
 **macOS verification remains open.** See [measurements and reproduction](VALIDATION.md).
@@ -113,6 +119,48 @@ migrate. Recheck packaging from a clean checkout when publishing a release.
 Defer optimization of forced auto, CFF2 component overrides and small raster
 cases. Keep the comparison harness.
 
+`stt_font_create` doubles its block for auto-hinter setup until an attempt
+of at least 128 MB fails. This limit only stops endless retries and is not
+a proven bound. TrueType reference letters of 64,000 points needed up to
+14 MB, or 32 MB if maxp understates the points. The latter follows from 512
+bytes per undeclared point, about 33 MB at the 65,535 point maximum. CFF
+was not measured. `stt_font_init` has no limit. The regression test only
+covers 3,000 points.
+
+Known differences from the reference on unusual fonts: cmap formats 2, 8
+and 10 are unsupported. FreeType can also derive a Unicode mapping from
+glyph names if none is usable, including for CFF symbol fonts. Symbol fonts
+have no character lookup, by the maintainer's decision. FreeType's default
+lookup finds nothing in TrueType symbol fonts either, but lets applications
+select the symbol map. Advances are not reduced to 16 bits after HVAR.
+VARC rejects malformed components instead of publishing partial results.
+A glyf table outside a truncated file fails the face, where FreeType opens
+a font with only empty glyphs.
+
+STT is also stricter with synthetic damage. FreeType reads past the
+declared length of CFF, CFF2, head, hhea and maxp tables. STT does not, and
+refused all 111 fonts tried with an understated CFF or CFF2 length. With
+corrupted CFF or CFF2 contents it refused 18 of 289 fonts that FreeType
+could draw, and a few single glyphs in others. Corrupted avar contents can
+interpolate differently. None of the local fonts are affected.
+
+Offsets in gvar that are not ascending recover differently. FreeType
+replaces each one by the largest offset before it, so a single excessive
+offset removes the variation of all later glyphs up to that position. STT
+only compares neighboring offsets, since a lookup must not scan the table
+and the face stores no copy. The glyphs next to the damage can differ from
+the intact font. Later glyphs keep their variation, unlike in FreeType.
+
+Variation stores can share subtables between offsets. `valid_store` checks
+region indices up to the store size plus 2^20, which only shared or
+overlapping subtables can exceed. Later lookups still check their own
+indices. A bad index past that limit thus fails the font or glyph instead
+of disabling the table.
+
+The comparison sources no longer contain the `FT_DEBUG_LOGGING` option, the
+functions of `ftlogging.h` or the `dlg` submodule they depended on. Tracing
+to stderr with `FT_DEBUG_LEVEL_TRACE` and `FT2_DEBUG` still works.
+
 Out of public scope by agreement: global library state, active slots, mutable
 setters, runtime module/plugin registry, file/stream providers, reference
 counting, SDF, generic image utilities, synthetic italic helpers, separate
@@ -137,7 +185,7 @@ ctest --test-dir build/checkpoint-shared --output-on-failure
 
 For fast iteration add `-R statelesstype` to CTest. The main test links STT
 alone and includes the example. The strike comparison also links the local
-FreeType build. For all sixteen tests see [fixture prerequisites](../tests/README.md).
+FreeType build. For all seventeen tests see [fixture prerequisites](../tests/README.md).
 The external issue-1063 font is ignored by Git. Download it before configuring
 if desired. On Windows put the HarfBuzz runtime directory on PATH for 1441.
 Check the skip list. The stress and heap tests use native threads even without OpenMP.

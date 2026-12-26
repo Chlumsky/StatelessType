@@ -75,6 +75,8 @@ typedef struct {
    optional Brotli decoder, WOFF 2. A WOFF face
    expands its tables once into the face block. Layout validates the
    container. Init also validates compressed data and the resulting SFNT.
+   Like FreeType, ignore malformed optional tables, broken cmap subtables
+   and directory records outside the file. Damaged required tables fail.
 
    Convenient setup. Only create calls allocate. On failure *out is NULL. Destroy in reverse order.
    Borrow file bytes until the last face using them is destroyed. */
@@ -86,6 +88,9 @@ STT_API void stt_face_destroy(const stt_face *);
 /* Alternative setup entirely in caller storage. No destroy for in-place
    objects. Use disjoint storage aligned as reported by layout. Release
    memory after last use. Init sets *out to NULL on failure. */
+/* STT_HINT_AUTO font setup analyzes reference letters. If they are unusually
+   detailed, stt_font_init returns STT_SCRATCH_FULL. Retry with a larger
+   block. stt_font_create grows its own. Keep the entire font block. */
 /* WOFF 2 layout includes temporary decoding space. For unusually complex
    fonts retry STT_SCRATCH_FULL with a larger block. After successful init,
    only the first stt_face_bytes(face) bytes must remain at the same address.
@@ -98,14 +103,16 @@ STT_API stt_status stt_font_init(const stt_face *, stt_font_config, stt_memory, 
 
 /* Selected queries. Glyph ID zero is .notdef. All table views borrow the face. */
 STT_API stt_glyph_id stt_glyph_index(const stt_face *, uint32_t codepoint);
-STT_API uint32_t stt_glyph_count(const stt_face *);
+STT_API uint32_t stt_glyph_count(const stt_face *); /* limited by loca or CharStrings */
 STT_API uint32_t stt_units_per_em(const stt_face *);
 STT_API size_t stt_axis_count(const stt_face *);
 STT_API stt_status stt_axis_at(const stt_face *, size_t index, stt_axis *out);
 STT_API stt_status stt_table(const stt_face *, stt_tag, stt_bytes *out);
 typedef struct { stt_px ascender, descender, line_height; } stt_line_metrics;
 /* Configuration for design extraction. The returned config borrows axes
-   until font initialization copies them. Out-of-range values are rejected. */
+   until font initialization copies them. Out-of-range values are rejected.
+   If the font repeats an axis tag, give one value for all of these axes or
+   one for each in file order, such as named instance coordinates. */
 STT_API stt_font_config stt_design_config(const stt_axis_value *axes, size_t count);
 /* Enumerate fvar records in file order, without synthesizing a default.
    Resolve name IDs with stt_name_at. Missing PostScript name ID is 0xffff.
@@ -313,7 +320,8 @@ STT_API stt_status stt_svg_document(const stt_face *, stt_glyph_id, stt_svg *out
 /* Embedded bitmap strikes. Select by zero-based table index, independently
    of outline loading. The image borrows the face. Metrics are in pixels.
    Packed samples are MSB first. PNG data is returned encoded, with zero
-   row_bits. Image bytes exclude metrics and the PNG length field. */
+   row_bits. Image bytes exclude metrics and the PNG length field. An sbix
+   position includes the origin shift given by a simple glyph outline. */
 typedef struct { uint16_t ppem_x, ppem_y; uint8_t depth; } stt_strike;
 typedef enum { STT_PACKED, STT_PNG, STT_COMPOUND } stt_encoding;
 typedef struct {

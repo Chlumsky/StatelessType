@@ -166,6 +166,23 @@ add_dependencies(test-design test-stt)
 add_test(NAME statelesstype-design COMMAND test-design design.ttf outlines.ttf advances.ttf
   cubic.otf issue-1488-1000.otf)
 
+# One tolerated defect per font. Pass a case name to run it alone.
+add_custom_command(OUTPUT damaged.bin
+  COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/stt/make-damaged.py"
+          advances.ttf cubic.otf issue-1488-1000.otf damaged.bin
+  DEPENDS stt/make-damaged.py advances.ttf cubic.otf issue-1488-1000.otf VERBATIM)
+add_executable(test-damaged stt/damaged.c damaged.bin)
+target_link_libraries(test-damaged PRIVATE statelesstype freetype)
+target_compile_features(test-damaged PRIVATE c_std_99)
+if(PNG_FOUND)
+  target_compile_definitions(test-damaged PRIVATE STT_COMPARE_PNG)
+endif()
+if(NOT HARFBUZZ_FOUND AND NOT FT_DYNAMIC_HARFBUZZ_ENABLED)
+  target_compile_definitions(test-damaged PRIVATE STT_COMPARE_AUTO)
+endif()
+add_dependencies(test-damaged test-stt)
+add_test(NAME statelesstype-damaged COMMAND test-damaged damaged.bin)
+
 if(WIN32 AND (BUILD_SHARED_LIBS OR STT_BUILD_SHARED))
   # Load the DLLs built here even when another FreeType is on PATH.
   if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.22)

@@ -236,7 +236,20 @@ int test_geometry(const char *path)
     stt_face_destroy(face);
     memcpy(data + name_offset, offset_bytes, 2);
 
-    /* Make the first tuple claim more bytes than its glyph block. */
+    /* An outline table outside the file is an error, not an empty font. */
+    unsigned removed = 0;
+    for (unsigned char *r = data + 12; r < data + 12 + 16u * data[5]; r += 16) {
+        if (memcmp(r, "glyf", 4) && memcmp(r, "loca", 4)) continue;
+        unsigned char high = r[8];
+        r[8] = 0x7f;
+        CHECK(stt_face_create(file, 0, &face) == STT_INVALID_FONT && !face);
+        r[8] = high;
+        ++removed;
+    }
+    CHECK(removed == 2);
+
+    /* Make the first tuple claim more bytes than its glyph block. The size
+       only locates the next tuple, so like FreeType still apply this one. */
     CHECK(gvar.bytes > 87 && variations + 87 < file.bytes);
     unsigned char saved_length = data[variations + 86];
     data[variations + 86] = 255;
@@ -246,11 +259,17 @@ int test_geometry(const char *path)
     varied.axes = &weight;
     varied.axis_count = 1;
     CHECK(!stt_font_create(face, varied, &font));
-    CHECK(stt_glyph_prepare(font, 0, work, &g) == STT_INVALID_FONT && !g);
+    CHECK(!stt_glyph_prepare(font, 0, work, &g));
+    stt_px damaged = stt_glyph_metrics(g).advance_x;
     CHECK(!stt_glyph_prepare(font, 1, work, &g));
     stt_font_destroy(font);
     stt_face_destroy(face);
     data[variations + 86] = saved_length;
+    CHECK(!stt_face_create(file, 0, &face));
+    CHECK(!stt_font_create(face, varied, &font));
+    CHECK(!stt_glyph_prepare(font, 0, work, &g) && stt_glyph_metrics(g).advance_x == damaged);
+    stt_font_destroy(font);
+    stt_face_destroy(face);
 
     /* Make glyph 3 reference itself, then open a fresh immutable face. */
     CHECK(child + 1 < file.bytes);

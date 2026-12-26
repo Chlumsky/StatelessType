@@ -53,30 +53,41 @@ stt_status stt_cache_tuples(stt_font *font, int32_t *dest)
 typedef struct {
     stt_ptr runs;
     unsigned count;
+    int valid;
 } point_list;
 
-static int indices(stt_bytes *s, point_list *list)
+/* Like FreeType, clip a run that exceeds the declared count. */
+static void indices(stt_bytes *s, point_list *list)
 {
+    *list = (point_list){0};
     stt_ptr p = read_bytes(s, 1);
-    if (!p) return 0;
+    if (!p) return;
     unsigned count = *p;
     if (count & 128) {
         p = read_bytes(s, 1);
-        if (!p) return 0;
+        if (!p) return;
         count = (count & 127) * 256 + *p;
     }
     list->count = count;
     list->runs = s->data;
     while (count) {
         p = read_bytes(s, 1);
-        if (!p) return 0;
+        if (!p) return;
         unsigned n = (*p & 127) + 1;
-        if (n > count || !read_bytes(s, n * (*p & 128 ? 2 : 1))) return 0;
+        if (n > count) n = count;
+        if (!read_bytes(s, n * (*p & 128 ? 2 : 1))) return;
         count -= n;
     }
-    return 1;
+    list->valid = 1;
 }
 
+static int32_t clamp(int64_t x)
+{
+    return x < INT32_MIN ? INT32_MIN : x > INT32_MAX ? INT32_MAX : (int32_t)x;
+}
+
+/* Return 0 if the data ends early. Skip indices beyond the last point.
+   Without a destination only check and consume the stream. */
 static int deltas(stt_bytes *s, point_list list, unsigned n, int w,
                   stt_delta *work, long *cvt, int y)
 {
@@ -87,29 +98,32 @@ static int deltas(stt_bytes *s, point_list list, unsigned n, int w,
         stt_ptr h = read_bytes(s, 1);
         if (!h) return 0;
         unsigned len = (*h & 63) + 1, bytes = *h & 128 ? 0 : *h & 64 ? 2 : 1;
+        if (len > count - i) len = count - i;
         stt_ptr d = read_bytes(s, len * bytes);
-        if (!d || len > count - i) return 0;
+        if (!d) return 0;
+        if (!work && !cvt) {
+            i += len;
+            continue;
+        }
         for (; len; --len, ++i, d += bytes) {
             if (list.count) {
                 if (!left) {
                     width = *p & 128 ? 2 : 1;
                     left = (*p++ & 127) + 1;
                 }
-                index += width == 2 ? u16(p) : *p;
+                index = (index + (width == 2 ? u16(p) : *p)) & 65535;
                 p += width;
                 --left;
             } else index = i;
-            if (index >= n) return 0;
+            if (index >= n) continue;
             int value = bytes == 2 ? s16(d) : bytes ? (*d ^ 128) - 128 : 0;
             int32_t delta = value * w;
-            if (cvt) {
-                int64_t sum = (int64_t)cvt[index] + delta;
-                if (sum < INT32_MIN || sum > INT32_MAX) return 0;
-                cvt[index] = (long)sum;
-            } else {
+            if (cvt) cvt[index] = clamp((int64_t)cvt[index] + delta);
+            else {
+                /* A listed point can occur more than once. */
+                stt_px *sum = y ? &work[index].current.y : &work[index].current.x;
                 work[index].touched = 1;
-                if (y) work[index].current.y = delta;
-                else work[index].current.x = delta;
+                *sum = list.count ? clamp((int64_t)*sum + delta) : delta;
             }
         }
     }
@@ -146,17 +160,20 @@ static void infer(stt_delta *w, const stt_point *p, unsigned start, unsigned end
     } while (a != first);
 }
 
+/* As in FreeType, broken headers are an error, but a tuple with unreadable
+   points or deltas is only skipped. Each stream may extend to the end of
+   the block, since the declared tuple size just locates the next one. */
 static stt_status tuples(const stt_font *font, stt_bytes block, unsigned n,
                          stt_delta *work, const stt_point *points,
                          const uint16_t *ends, unsigned contours, long *cvt)
 {
     unsigned prefix = cvt ? 4 : 0, stride = 2u * font->face->axes;
     stt_ptr h = span(block, prefix, 4);
-    if (!h || u16(h + 2) < prefix + 4 || u16(h + 2) > block.bytes) return STT_INVALID_FONT;
-    stt_bytes headers = {h + 4, u16(h + 2) - prefix - 4};
+    if (!h || u16(h + 2) > block.bytes) return STT_INVALID_FONT;
+    stt_bytes headers = {h + 4, block.bytes - prefix - 4};
     stt_bytes data = {(stt_ptr)block.data + u16(h + 2), block.bytes - u16(h + 2)};
     point_list shared = {0};
-    if ((u16(h) & 0x8000) && !indices(&data, &shared)) return STT_INVALID_FONT;
+    if (u16(h) & 0x8000) indices(&data, &shared);
     for (unsigned t = 0; t < (u16(h) & 0xfffu); ++t) {
         stt_ptr record = read_bytes(&headers, 4);
         if (!record) return STT_INVALID_FONT;
@@ -173,22 +190,28 @@ static stt_status tuples(const stt_font *font, stt_bytes block, unsigned n,
         }
         if (!peak || ((flags & 0x4000) && !(bounds = read_bytes(&headers, 2 * stride))))
             return STT_INVALID_FONT;
-        stt_bytes payload = {read_bytes(&data, u16(record)), u16(record)};
-        if (!payload.data) return STT_INVALID_FONT;
+        stt_bytes payload = data;
+        read_bytes(&data, u16(record) < data.bytes ? u16(record) : data.bytes);
         int w = !(flags & 0xc000) ? font->shared_weights[flags & 0xfff]
                                   : weight(font, peak, bounds);
         if (!w) continue;
         point_list list = shared;
-        if ((flags & 0x2000) && !indices(&payload, &list)) return STT_INVALID_FONT;
+        if (flags & 0x2000) indices(&payload, &list);
+        if (!list.valid) continue;
         if (!cvt && list.count) {
             for (unsigned i = 0; i < n; ++i) {
                 work[i].current = (stt_point){0, 0};
                 work[i].touched = 0;
             }
         }
-        if (!deltas(&payload, list, n, w, work, cvt, 0)) return STT_INVALID_FONT;
-        if (cvt) continue;
-        if (!deltas(&payload, list, n, w, work, NULL, 1)) return STT_INVALID_FONT;
+        if (cvt) {
+            stt_bytes probe = payload;
+            if (deltas(&probe, list, n, w, NULL, NULL, 0))
+                deltas(&payload, list, n, w, NULL, cvt, 0);
+            continue;
+        }
+        if (!deltas(&payload, list, n, w, work, NULL, 0) ||
+            !deltas(&payload, list, n, w, work, NULL, 1)) continue;
         if (list.count) {
             unsigned start = 0;
             for (unsigned i = 0; i < contours; ++i) {
@@ -210,8 +233,8 @@ static stt_status tuples(const stt_font *font, stt_bytes block, unsigned n,
 stt_status stt_cvar(const stt_font *font, long *values, unsigned count)
 {
     stt_bytes t = font->face->cvar;
-    if (!span(t, 0, 8) || u16(t.data) != 1) return STT_INVALID_FONT;
     memset(values, 0, count * sizeof(*values));
+    if (!span(t, 0, 8) || u32(t.data) != 65536) return STT_OK;
     return tuples(font, t, count, NULL, NULL, NULL, 0, values);
 }
 
@@ -228,11 +251,17 @@ stt_status stt_gvar(const stt_font *font, unsigned id, stt_delta *work,
     unsigned width = u16(h + 14) & 1 ? 4 : 2;
     stt_ptr p = span(g, 20 + width * id, 2 * width);
     if (!p) return STT_INVALID_FONT;
-    unsigned a = width == 4 ? u32(p) : 2u * u16(p);
-    unsigned b = width == 4 ? u32(p + 4) : 2u * u16(p + 2);
-    if (a > b || !span(g, u32(h + 16), b)) return STT_INVALID_FONT;
-    if (a == b) return STT_OK;
-    stt_bytes block = {h + u32(h + 16) + a, b - a};
+    /* Clip offsets to the table and to ascending order. FreeType keeps a
+       running maximum, which a stateless lookup limits to the neighbors. */
+    size_t limit = u32(h + 16) < g.bytes ? g.bytes - u32(h + 16) : 0, at[3];
+    for (unsigned i = 0; i < 3; ++i) {
+        stt_ptr q = id || i ? p + width * i - width : p;
+        at[i] = width == 4 ? u32(q) : 2u * u16(q);
+        if (i && at[i] < at[i - 1]) at[i] = at[i - 1];
+    }
+    if (at[2] > limit) at[2] = limit;
+    if (at[1] >= at[2]) return STT_OK;
+    stt_bytes block = {h + u32(h + 16) + at[1], at[2] - at[1]};
     stt_status rc = tuples(font, block, n + 4, work, points, ends, contours, NULL);
     if (rc) return rc;
     if (font->face->hvar.data) work[n].sum = work[n + 1].sum = (stt_point){0, 0};

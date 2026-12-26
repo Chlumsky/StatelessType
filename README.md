@@ -47,6 +47,16 @@ StatelessType reads SFNT, TTC, WOFF 1 and optionally WOFF 2. It supports
 Unicode cmap formats 0, 4, 6, 12 and 13, and fvar axes. It checks tables
 used by these queries without validating the entire font.
 
+Most damaged fonts load like in FreeType. Directory records
+outside the file, broken cmap subtables and malformed optional variation
+tables are ignored, short metrics read as zero and inconsistent glyph
+locations give empty or clipped glyphs. The glyph count follows loca or
+the CharStrings if maxp promises more. Damage to a required table still
+fails the face, and a damaged glyph only fails its own preparation.
+All reads remain bounded by the supplied bytes. STT is stricter than
+FreeType with some damaged CFF data and with tables that understate their
+own length. See the [known differences](docs/PROGRESS.md#remaining-release-checks).
+
 Open web fonts through the same face functions. WOFF 1 uses bundled
 inflate. WOFF 2 uses an optional external Brotli decoder and supports
 collections by zero-based face index. `stt_face_properties` reports the
@@ -105,8 +115,10 @@ const stt_font *font;
 stt_status result = stt_font_create(face, cfg, &font);
 ```
 
-Omitted axes use their defaults. Duplicate, unknown and out-of-range settings
-return `STT_BAD_AXIS`. Create a second font on the same face for another weight.
+Omitted axes use their defaults. Unknown and out-of-range settings return
+`STT_BAD_AXIS`. If a font repeats an axis tag, pass one setting to drive all
+of these axes or one per axis in file order. Any other number of settings
+for a tag also returns `STT_BAD_AXIS`. Create a second font on the same face for another weight.
 Each font precomputes normalized coordinates, shared tuple weights, advance
 region weights and native hinting state. Scratch requirements can differ
 between fonts. Unscaled paths accept the same axis array directly.
@@ -200,7 +212,9 @@ memory contracts as other prepared glyphs.
 
 Set `hint = STT_HINT_AUTO` to explicitly request script-based auto-hinting.
 That font uses more setup memory to keep its analysis immutable. The
-reference configuration uses the Unicode cmap for classification. Shaping
+reference configuration uses the Unicode cmap for classification. For
+unusually detailed letters, retry `stt_font_init` with a larger block on
+`STT_SCRATCH_FULL`. `stt_font_create` does this itself. Shaping
 with HarfBuzz stays in the application. Give HarfBuzz the same face index
 and axes, use 26.6 pixel scale, and pass its glyph IDs directly. Add each
 shaping offset to the pen before splitting the integer and fractional origin.

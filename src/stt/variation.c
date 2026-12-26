@@ -65,18 +65,120 @@ stt_status stt_cache_weights(stt_font *font)
     return stt_cache_tuples(font, dest);
 }
 
+/* Check a complete store, as tt_var_load_item_variation_store does before
+   using any of it. Offsets can share a subtable, which could repeat the same
+   index checks billions of times. Bound the setup time by leaving excessive
+   repetitions to the lookup in item(). Never reject a store for sharing. */
+static int valid_store(stt_bytes store, unsigned axes)
+{
+    stt_ptr h = span(store, 0, 8);
+    unsigned count = h ? u16(h + 6) : 0;
+    if (!count || u16(h) != 1 || !span(store, 8, 4u * count)) return 0;
+    stt_bytes list = tail(store, u32(h + 2));
+    stt_ptr r = span(list, 0, 4);
+    if (!r || u16(r) != axes || u16(r + 2) >= 32768 ||
+        (axes && u16(r + 2) > (list.bytes - 4) / (6u * axes))) return 0;
+    size_t checks = store.bytes + (1u << 20);
+    for (unsigned i = 0; i < count; ++i) {
+        stt_bytes data = tail(store, u32(h + 8 + 4 * i));
+        stt_ptr p = span(data, 0, 6);
+        if (!p) return 0;
+        unsigned words = u16(p + 2) & 32767, regions = u16(p + 4);
+        size_t stride = (size_t)(words + regions) * (p[2] & 128 ? 2 : 1);
+        if (words > regions || regions > u16(r + 2) ||
+            !span(data, 6, 2 * regions) ||
+            (stride && u16(p) > (data.bytes - 6 - 2 * regions) / stride)) return 0;
+        for (unsigned j = 0; j < regions && checks; ++j, --checks)
+            if (u16(p + 6 + 2 * j) >= u16(r + 2)) return 0;
+    }
+    return 1;
+}
+
+/* True for an existing delta set or the explicit no-variation index. */
+static int has_item(stt_bytes store, unsigned outer, unsigned inner)
+{
+    if (outer == 65535 && inner == 65535) return 1;
+    stt_ptr h = store.data;
+    return outer < u16(h + 6) && inner < u16(h + u32(h + 8 + 4 * outer));
+}
+
+typedef struct { stt_ptr entries; unsigned count, width, bits; } index_map;
+
+static int read_map(stt_bytes t, size_t offset, index_map *map)
+{
+    stt_bytes m = tail(t, offset);
+    stt_ptr p = span(m, 0, 4);
+    if (!p || *p > 1 || p[1] >= 64 || (*p && m.bytes < 6)) return 0;
+    size_t header = *p ? 6 : 4;
+    map->count = *p ? u32(p + 2) : u16(p + 2);
+    map->width = 1 + (p[1] >> 4);
+    map->bits = 1 + (p[1] & 15);
+    map->entries = p + header;
+    return map->count <= (m.bytes - header) / map->width;
+}
+
+static void map_entry(const index_map *map, unsigned i, unsigned *outer, unsigned *inner)
+{
+    stt_ptr p = map->entries + (size_t)i * map->width;
+    uint32_t v = 0;
+    for (unsigned k = 0; k < map->width; ++k) v = (v << 8) | p[k];
+    *outer = v >> map->bits;
+    *inner = v & ((1u << map->bits) - 1);
+    if (v == UINT32_MAX) *outer = *inner = 65535;
+}
+
+static int valid_map(stt_bytes t, size_t offset, stt_bytes store)
+{
+    index_map map;
+    if (!offset) return 1;
+    if (!read_map(t, offset, &map)) return 0;
+    for (unsigned i = 0; i < map.count; ++i) {
+        unsigned outer, inner;
+        map_entry(&map, i, &outer, &inner);
+        if (!has_item(store, outer, inner)) return 0;
+    }
+    return 1;
+}
+
+/* These tables are optional. FreeType ignores each one that fails its
+   checks and falls back to gvar phantom points or default metrics. Do the
+   same once per face, so later lookups never fail on a damaged table. */
+void stt_check_variations(stt_face *f)
+{
+    unsigned axes = f->axes + f->private_axes;
+    stt_bytes *advances[2] = {&f->hvar, &f->vvar};
+    for (unsigned i = 0; i < 2; ++i) {
+        stt_bytes t = *advances[i];
+        stt_ptr p = span(t, 0, 12);
+        if (!axes || !p || u16(p) != 1 || !valid_store(tail(t, u32(p + 4)), axes) ||
+            !valid_map(t, u32(p + 8), tail(t, u32(p + 4)))) *advances[i] = (stt_bytes){0};
+    }
+    stt_ptr p = span(f->mvar, 0, 12);
+    int ok = axes && p && u16(p) == 1 && u16(p + 6) >= 8 &&
+             u16(p + 8) <= (f->mvar.bytes - 12) / u16(p + 6) &&
+             valid_store(tail(f->mvar, u16(p + 10)), axes);
+    for (unsigned i = 0; ok && i < u16(p + 8); ++i) {
+        stt_ptr r = p + 12 + (size_t)i * u16(p + 6);
+        ok = has_item(tail(f->mvar, u16(p + 10)), u16(r + 4), u16(r + 6));
+    }
+    if (!ok) f->mvar = (stt_bytes){0};
+}
+
+/* The store passed valid_store, except for region indices beyond its limit.
+   Items beyond the end have no variation. */
 static stt_status item(const stt_font *font, stt_bytes store, unsigned outer,
                        unsigned inner, const int32_t *weights, int32_t *result)
 {
     *result = 0;
     if (outer == 65535 && inner == 65535) return STT_OK;
     stt_ptr h = span(store, 0, 8);
-    if (!h || u16(h) != 1 || outer >= u16(h + 6) ||
-        !span(store, 8, 4u * u16(h + 6))) return STT_INVALID_FONT;
+    if (!h || u16(h) != 1 || !span(store, 8, 4u * u16(h + 6))) return STT_INVALID_FONT;
+    if (outer >= u16(h + 6)) return STT_OK;
     stt_bytes regions = tail(store, u32(h + 2));
     stt_bytes data = tail(store, u32(h + 8 + 4 * outer));
     stt_ptr r = span(regions, 0, 4), p = span(data, 0, 6);
-    if (!r || u16(r) != font->face->axes || !p || inner >= u16(p)) return STT_INVALID_FONT;
+    if (!r || u16(r) != font->face->axes || !p) return STT_INVALID_FONT;
+    if (inner >= u16(p)) return STT_OK;
     unsigned words = u16(p + 2) & 32767, count = u16(p + 4);
     unsigned unit = p[2] & 128 ? 2 : 1;
     size_t stride = (words + count) * unit, region_bytes = 6u * u16(r);
@@ -98,7 +200,8 @@ static stt_status item(const stt_font *font, stt_bytes store, unsigned outer,
         row += width;
     }
     sum = (sum + 32768) >> 16;
-    if (sum < INT16_MIN || sum > INT16_MAX) return STT_OVERFLOW;
+    /* Long deltas can exceed 16 bits. Leave headroom for later sums. */
+    if (sum < -(1 << 24) || sum > 1 << 24) return STT_OVERFLOW;
     *result = (int32_t)sum;
     return STT_OK;
 }
@@ -108,18 +211,9 @@ static stt_status mapped(const stt_font *font, stt_bytes t, unsigned store,
 {
     unsigned outer = 0, inner = id;
     if (map) {
-        stt_bytes m = tail(t, map);
-        stt_ptr p = span(m, 0, 4);
-        if (!p || *p > 1 || p[1] >= 64 || (*p && m.bytes < 6)) return STT_INVALID_FONT;
-        size_t header = *p ? 6 : 4;
-        unsigned count = *p ? u32(p + 2) : u16(p + 2);
-        unsigned width = 1 + (p[1] >> 4), bits = 1 + (p[1] & 15);
-        if (!count || count > (m.bytes - header) / width) return STT_INVALID_FONT;
-        p += header + (id < count ? id : count - 1) * width;
-        uint32_t v = 0;
-        while (width--) v = (v << 8) | *p++;
-        outer = v >> bits;
-        inner = v & ((1u << bits) - 1);
+        index_map m;
+        if (!read_map(t, map, &m)) return STT_INVALID_FONT;
+        if (m.count) map_entry(&m, id < m.count ? id : m.count - 1, &outer, &inner);
     }
     return item(font, tail(t, store), outer, inner, weights, result);
 }
@@ -133,15 +227,22 @@ stt_status stt_advance_delta(const stt_font *font, stt_bytes t, unsigned id, int
     return mapped(font, t, u32(p + 4), u32(p + 8), id, weights, delta);
 }
 
+/* Like FreeType, use the segment maps only if every one is complete, and
+   the version 2 adjustment only with an intact store and index map. */
 static stt_status remap(stt_font *font, stt_bytes t)
 {
     unsigned n = font->face->axes;
     stt_ptr h = span(t, 0, 8);
-    if (!h || u16(h + 6) != n || (u16(h) != 1 && u16(h) != 2)) return STT_INVALID_FONT;
+    if (!h || u16(h + 6) != n || (u16(h) != 1 && u16(h) != 2)) return STT_OK;
     size_t pos = 8;
     for (unsigned i = 0; i < n; ++i) {
         stt_ptr p = span(t, pos, 2);
-        if (!p || !span(t, pos + 2, 4u * u16(p))) return STT_INVALID_FONT;
+        if (!p || !span(t, pos + 2, 4u * u16(p))) return STT_OK;
+        pos += 2 + 4 * u16(p);
+    }
+    pos = 8;
+    for (unsigned i = 0; i < n; ++i) {
+        stt_ptr p = h + pos;
         unsigned count = u16(p);
         pos += 2 + 4 * count;
         int x = (int)font->normalized[i];
@@ -156,8 +257,8 @@ static stt_status remap(stt_font *font, stt_bytes t)
     }
     if (u16(h) == 2) {
         stt_ptr p = span(t, pos, 8);
-        if (!p) return STT_INVALID_FONT;
-        if (!u32(p + 4)) return STT_OK;
+        if (!p || !u32(p + 4) || !valid_store(tail(t, u32(p + 4)), n) ||
+            !valid_map(t, u32(p), tail(t, u32(p + 4)))) return STT_OK;
         /* All avar2 deltas use the same intermediate coordinate vector. */
         int32_t *d = (int32_t *)(font->normalized + n);
         for (unsigned i = 0; i < n; ++i) {
@@ -186,11 +287,15 @@ stt_status stt_normalize(stt_font *font, const stt_axis_value *coords)
         stt_status rc = remap(font, f->avar);
         if (rc) return rc;
     }
+    /* avar can map a requested setting back to the default design. Such an
+       instance uses the rounding rules of the default outlines. */
+    font->varied = 0;
+    for (unsigned i = 0; i < f->axes; ++i)
+        if (font->normalized[i]) font->varied = 1;
+    if (!font->varied) return STT_OK;
     stt_status status = stt_cache_weights(font);
     if (status || !f->mvar.data) return status;
-    stt_ptr p = span(f->mvar, 0, 12);
-    if (!p || u16(p) != 1 || u16(p + 6) < 8 ||
-        u16(p + 8) > (f->mvar.bytes - 12) / u16(p + 6)) return STT_INVALID_FONT;
+    stt_ptr p = f->mvar.data;
     stt_bytes store = tail(f->mvar, u16(p + 10));
     for (unsigned i = 0; i < u16(p + 8); ++i) {
         stt_ptr record = p + 12 + i * u16(p + 6);
@@ -209,6 +314,8 @@ stt_status stt_normalize(stt_font *font, const stt_axis_value *coords)
         }
         stt_status rc = item(font, store, u16(record + 4), u16(record + 6), NULL, dest);
         if (rc) return rc;
+        /* Also wrap every sum with a metric. */
+        *dest = wrap16(*dest);
     }
     return STT_OK;
 }

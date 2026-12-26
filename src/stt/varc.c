@@ -204,12 +204,13 @@ stt_status stt_varc_load(const stt_font *font, int design, unsigned id,
     t.table.table_size = (FT_ULong)f->varc.bytes;
     t.table.coverage = h + u32(h+4);
     t.table.var_composite_glyphs = h + u32(h+20);
-    if (u32(h+8)) {
+    /* The remaining subtables are optional. Ignore offsets outside VARC. */
+    if (u32(h+8) && u32(h+8) < f->varc.bytes) {
         t.table.multi_var_store = h + u32(h+8);
         t.table.multi_var_store_loaded = TRUE;
     }
-    if (u32(h+12)) t.table.condition_list = h + u32(h+12);
-    if (u32(h+16)) t.table.axis_indices_list = h + u32(h+16);
+    if (u32(h+12) && u32(h+12) < f->varc.bytes) t.table.condition_list = h + u32(h+12);
+    if (u32(h+16) && u32(h+16) < f->varc.bytes) t.table.axis_indices_list = h + u32(h+16);
     if (tt_varc_get_coverage(&t.table, id) < 0) return STT_NOT_FOUND;
     if (!mem.data) return STT_INVALID_ARGUMENT;
     if ((uintptr_t)mem.data % sizeof(void *)) return STT_MISALIGNED;

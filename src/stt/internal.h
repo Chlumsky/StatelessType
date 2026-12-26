@@ -25,6 +25,12 @@ static inline int32_t s32(stt_ptr p)
     return (int32_t)((int64_t)(u32(p) ^ 0x80000000u) - 2147483648LL);
 }
 
+/* Sums of 16-bit metrics and MVAR deltas wrap around like FT_Short fields. */
+static inline int32_t wrap16(int32_t value)
+{
+    return (int32_t)(((uint32_t)value + 32768) & 65535) - 32768;
+}
+
 /* Check before pointer addition. Offsets and lengths may be untrusted. */
 static inline stt_ptr span(stt_bytes data, size_t offset, size_t bytes)
 {
@@ -67,7 +73,7 @@ struct stt_face {
     stt_bytes maxp, fpgm, prep, cvt, gasp, hdmx, vmtx;
     uint16_t vmetrics, head_flags;
     int32_t vertical_top, vertical_bottom;
-    int fixed_pitch, tricky, italic;
+    int fixed_pitch, tricky, italic, cmap_unsorted;
     stt_bytes glyf, loca, hmtx;
     stt_cff cff;
     uint16_t loca_format, hmetrics, max_points;
@@ -118,7 +124,7 @@ stt_status stt_base_load(const stt_face *, const stt_font *, int design, unsigne
 stt_status stt_unscaled(const stt_font *, unsigned, stt_memory, const stt_glyph **);
 size_t stt_auto_bytes(const stt_face *);
 size_t stt_auto_scratch(const stt_font *);
-stt_status stt_auto_init(stt_font *, void *);
+stt_status stt_auto_init(stt_font *, stt_memory);
 stt_status stt_auto_prepare(const stt_font *, unsigned, stt_memory, const stt_glyph **);
 stt_status stt_cff_open(stt_face *face);
 size_t stt_cff_bytes(const stt_face *face);
@@ -127,5 +133,9 @@ size_t stt_cff_scratch(void);
 stt_status stt_cff_load(const stt_font *font, int design, unsigned id,
                         stt_memory mem, const stt_glyph **out);
 int stt_is_tricky(const stt_face *face);
-stt_status stt_select_cmap(stt_bytes table, stt_bytes *out);
+void stt_select_cmap(stt_face *, stt_bytes table);
+void stt_check_variations(stt_face *);
+stt_status stt_glyph_data(const stt_face *, uint32_t id, stt_bytes *data);
+void stt_read_metrics(stt_bytes table, unsigned count, unsigned id,
+                      int32_t *advance, int32_t *bearing);
 #endif

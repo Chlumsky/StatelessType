@@ -11,6 +11,11 @@ static int64_t metric(int32_t units, int64_t scale, int bias)
     return (v - (v < 0 ? 63 : 0)) / 64 * 64;
 }
 
+static stt_tag axis_tag(const stt_face *face, unsigned i)
+{
+    return u32(face->axis_records + 20 * i);
+}
+
 static stt_status configure(const stt_face *face, stt_font_config cfg, stt_font *font)
 {
     if (!face || cfg.ppem_y <= 0 || cfg.ppem_x < 0 ||
@@ -24,23 +29,40 @@ static stt_status configure(const stt_face *face, stt_font_config cfg, stt_font 
 
     stt_axis_value *coords = font ? (stt_axis_value *)(font + 1) : NULL;
     int changed = 0;
-    size_t matched = 0;
+    for (size_t j = 0; j < cfg.axis_count; ++j) {
+        unsigned i = 0;
+        while (i < face->axes && axis_tag(face, i) != cfg.axes[j].tag) ++i;
+        if (i == face->axes) return STT_BAD_AXIS;
+    }
     for (unsigned i = 0; i < face->axes; ++i) {
         stt_axis axis;
         stt_axis_at(face, i, &axis);
         stt_fixed value = axis.default_value;
-        int seen = 0;
+        size_t count = 0;
         for (size_t j = 0; j < cfg.axis_count; ++j) {
             if (cfg.axes[j].tag != axis.tag) continue;
-            value = cfg.axes[j].value;
-            if (seen || value < axis.minimum || value > axis.maximum) return STT_BAD_AXIS;
-            seen = 1;
-            ++matched;
+            if (!count++) value = cfg.axes[j].value;
         }
+        if (count > 1) {
+            /* Some fonts repeat a tag for higher-order interpolation. Accept
+               one setting for all of them, or one per axis in file order. */
+            unsigned nth = 0, total = 0;
+            for (unsigned k = 0; k < face->axes; ++k) {
+                if (axis_tag(face, k) != axis.tag) continue;
+                nth += k < i;
+                ++total;
+            }
+            if (count != total) return STT_BAD_AXIS;
+            for (size_t j = 0; j < cfg.axis_count; ++j)
+                if (cfg.axes[j].tag == axis.tag && !nth--) {
+                    value = cfg.axes[j].value;
+                    break;
+                }
+        }
+        if (value < axis.minimum || value > axis.maximum) return STT_BAD_AXIS;
         changed |= value != axis.default_value;
         if (font) coords[i] = (stt_axis_value){ axis.tag, value };
     }
-    if (matched != cfg.axis_count) return STT_BAD_AXIS;
     /* FT_Match_Size rounds nominal PPEM before matching an embedded
        strike. Keep the requested fractional size in the public settings. */
     stt_px x = cfg.ppem_x, y = cfg.ppem_y;
@@ -62,9 +84,9 @@ static stt_status configure(const stt_face *face, stt_font_config cfg, stt_font 
         if (changed) {
             stt_status rc = stt_normalize(font, coords);
             if (rc) return rc;
-            a += font->asc_delta;
-            b += font->desc_delta;
-            h += font->asc_delta - font->desc_delta + font->gap_delta;
+            a = wrap16(a + font->asc_delta);
+            b = wrap16(b + font->desc_delta);
+            h = wrap16(h + font->asc_delta - font->desc_delta + font->gap_delta);
         }
     }
     int64_t asc = metric(a, scale, 63);
@@ -121,8 +143,10 @@ stt_status stt_font_init(const stt_face *face, stt_font_config cfg,
         status = stt_cff_init(mem.data, (uint8_t *)mem.data + base_bytes(face));
     if (status == STT_OK && stt_program_bytes(face, cfg))
         status = stt_program_init(mem.data, (uint8_t *)mem.data + base_bytes(face));
-    if (status == STT_OK && cfg.hint == STT_HINT_AUTO)
-        status = stt_auto_init(mem.data, (uint8_t *)mem.data + base_bytes(face) + stt_cff_bytes(face));
+    if (status == STT_OK && cfg.hint == STT_HINT_AUTO) {
+        size_t used = base_bytes(face) + stt_cff_bytes(face);
+        status = stt_auto_init(mem.data, (stt_memory){(uint8_t *)mem.data + used, mem.bytes - used});
+    }
     if (status == STT_OK) *out = mem.data;
     return status;
 }
@@ -132,12 +156,15 @@ stt_status stt_font_create(const stt_face *face, stt_font_config cfg, const stt_
     if (!out) return STT_INVALID_ARGUMENT;
     *out = NULL;
     if (!face) return STT_INVALID_ARGUMENT;
-    size_t bytes = layout(face, cfg).bytes;
-    stt_memory mem = { malloc(bytes), bytes };
-    if (!mem.data) return STT_OUT_OF_MEMORY;
-    stt_status status = stt_font_init(face, cfg, mem, out);
-    if (status != STT_OK) free(mem.data);
-    return status;
+    /* Auto-hinter analysis can need more for unusually complex outlines. */
+    for (size_t bytes = layout(face, cfg).bytes;; bytes *= 2) {
+        stt_memory mem = { malloc(bytes), bytes };
+        if (!mem.data) return STT_OUT_OF_MEMORY;
+        stt_status status = stt_font_init(face, cfg, mem, out);
+        if (status == STT_OK) return STT_OK;
+        free(mem.data);
+        if (status != STT_SCRATCH_FULL || bytes >= (128u << 20)) return status;
+    }
 }
 
 void stt_font_destroy(const stt_font *font) { free((void *)font); }

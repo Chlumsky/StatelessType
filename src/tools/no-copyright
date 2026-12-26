@@ -61,6 +61,4 @@ src/gzip/zutil.h
 src/tools/apinames.c
 src/tools/ftrandom/ftrandom.c
 #
-subprojects/dlg
-#
 # EOF

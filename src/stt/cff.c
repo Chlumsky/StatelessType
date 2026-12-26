@@ -279,8 +279,11 @@ stt_status stt_cff_open(stt_face *face)
     if (rc) return rc;
     if (!read_index(c, &pos, &c->globals)) return STT_INVALID_FONT;
     pos = d.chars;
-    if (!pos || !read_index(c, &pos, &c->chars) || (c->chars.count < face->glyphs && !(face->varc.data && c->version == 2)))
-        return STT_INVALID_FONT;
+    if (!pos || !read_index(c, &pos, &c->chars)) return STT_INVALID_FONT;
+    /* Trust the CharStrings count over maxp. VARC can define more glyphs. */
+    if (!face->varc.data || c->version != 2 || c->chars.count > face->glyphs)
+        face->glyphs = (uint16_t)(c->chars.count < 65535 ? c->chars.count : 65535);
+    if (!face->glyphs) return STT_INVALID_FONT;
     memcpy(c->matrix,d.matrix,sizeof(d.matrix));
     c->matrix_upem = d.unit ? (unsigned)(1.0/d.unit+0.5) : face->upem;
     if (!c->matrix_upem) return STT_INVALID_FONT;
@@ -307,7 +310,9 @@ stt_status stt_cff_open(stt_face *face)
         stt_ptr r = span(c->store, start, 4);
         if (!r) return STT_INVALID_FONT;
         if (face->varc.data && !face->axes) face->private_axes = u16(r);
+        /* Without public axes only the default design is reachable. */
         unsigned axes = face->axes + face->private_axes;
+        if (!axes) axes = u16(r);
         if (u16(r) != axes) return STT_INVALID_FONT;
         c->regions = u16(r + 2);
         if (axes && c->regions > (bytes - start - 4) / (6u * axes))
@@ -570,10 +575,8 @@ stt_status stt_cff_load(const stt_font *font, int design, unsigned id,
 
     int32_t advance = cf2_fixedToInt(width);
     if (face->hmetrics) {
-        unsigned index = id < face->hmetrics ? id : face->hmetrics - 1u;
-        stt_ptr h = span(face->hmtx, 4 * index, 2);
-        if (!h) return STT_INVALID_FONT;
-        advance = u16(h);
+        int32_t bearing;
+        stt_read_metrics(face->hmtx, face->hmetrics, id, &advance, &bearing);
         if (font->varied && face->hvar.data) {
             int32_t delta;
             stt_status rc = stt_advance_delta(font, face->hvar, id, &delta);

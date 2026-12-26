@@ -158,35 +158,38 @@ stt_status stt_font_design_properties(const stt_font *font, stt_face_info *out)
     if (!font) return STT_INVALID_ARGUMENT;
     stt_status rc = stt_face_properties(font->face, out);
     if (rc || !font->varied) return rc;
-    out->ascender += font->asc_delta;
-    out->descender += font->desc_delta;
-    out->line_height += font->asc_delta - font->desc_delta + font->gap_delta;
+    out->ascender = wrap16(out->ascender + font->asc_delta);
+    out->descender = wrap16(out->descender + font->desc_delta);
+    out->line_height = wrap16(out->line_height + font->asc_delta - font->desc_delta + font->gap_delta);
     stt_bytes t;
     if (!stt_table(font->face, STT_TAG('p','o','s','t'), &t) && t.bytes >= 12) {
-        out->underline_position += font->undo;
-        out->underline_thickness += font->unds;
+        out->underline_position = wrap16(out->underline_position + font->undo);
+        out->underline_thickness = wrap16(out->underline_thickness + font->unds);
     }
     if (!stt_table(font->face, STT_TAG('O','S','/','2'), &t) && t.bytes >= 78) {
-        out->strikeout_position += font->stro;
-        out->strikeout_thickness += font->strs;
+        out->strikeout_position = wrap16(out->strikeout_position + font->stro);
+        out->strikeout_thickness = wrap16(out->strikeout_thickness + font->strs);
         if (u16(t.data) >= 2 && t.bytes >= 90) {
-            out->x_height += font->xhgt;
-            out->cap_height += font->cpht;
+            out->x_height = wrap16(out->x_height + font->xhgt);
+            out->cap_height = wrap16(out->cap_height + font->cpht);
         }
     }
     return STT_OK;
 }
 
-static int metric_pair(stt_bytes table, unsigned count, unsigned id,
-                       int32_t *advance, int32_t *bearing)
+/* Entries missing from a short table read as zero, as in ttmtx.c. The
+   header can also declare more long metrics than there are glyphs. */
+void stt_read_metrics(stt_bytes table, unsigned count, unsigned id,
+                      int32_t *advance, int32_t *bearing)
 {
-    if (!count) return 0;
+    *advance = *bearing = 0;
+    if (!count) return;
     unsigned i = id < count ? id : count - 1;
-    stt_ptr p = span(table, 4*i, 4 + 2*(id-i));
-    if (!p) return 0;
+    stt_ptr p = span(table, 4*(size_t)i, id < count ? 4 : 2);
+    if (!p) return;
     *advance = u16(p);
-    *bearing = s16(p + 2 + 2*(id-i));
-    return 1;
+    p = span(table, 4*(size_t)i + 2 + 2*(size_t)(id-i), 2);
+    if (p) *bearing = s16(p);
 }
 
 stt_status stt_glyph_design_metrics(const stt_face *f, stt_glyph_id id, stt_design_metrics *out)
@@ -195,9 +198,8 @@ stt_status stt_glyph_design_metrics(const stt_face *f, stt_glyph_id id, stt_desi
     if (id >= f->glyphs) return STT_BAD_GLYPH;
     if (!f->hmetrics) return STT_UNSUPPORTED;
     stt_design_metrics m = {0};
-    if (!metric_pair(f->hmtx, f->hmetrics, id, &m.advance_width, &m.left_bearing) ||
-        (f->vmetrics && !metric_pair(f->vmtx, f->vmetrics, id, &m.advance_height, &m.top_bearing)))
-        return STT_INVALID_FONT;
+    stt_read_metrics(f->hmtx, f->hmetrics, id, &m.advance_width, &m.left_bearing);
+    stt_read_metrics(f->vmtx, f->vmetrics, id, &m.advance_height, &m.top_bearing);
     *out = m;
     return STT_OK;
 }

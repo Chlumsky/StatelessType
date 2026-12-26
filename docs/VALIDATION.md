@@ -1,3 +1,58 @@
+# Damaged fonts and corpus audit
+
+An independent comparator ran STT against the pinned FreeType on 3,933
+distinct local fonts from Windows, Ubuntu and the HarfBuzz and Skia test
+suites. It covered 3,813 faces in design units, unhinted, five native
+targets and two auto-hinted ones, with three coordinate sets for variable
+fonts, and compared statuses, metrics, paths and coverage. It found the
+defects listed below. After the fixes, the remaining differences are the
+known ones in [PROGRESS](PROGRESS.md#remaining-release-checks) and two
+glyph types that only STT renders (very large and very detailed ones).
+
+- A damaged optional table or cmap subtable could reject the whole face.
+  Inconsistent locations, metrics and variation data could lose glyphs.
+- Auto-hinter setup failed for reference letters of 1,500 points or more,
+  for any block size, and for a damaged reference glyph.
+- A font with CFF and glyf outlines always used glyf.
+- sbix positions lacked the origin shift of simple outlines.
+- Axis settings failed for repeated tags. Settings that avar maps to the
+  default design used the rounding of varied outlines.
+- Valid HVAR deltas beyond 16 bits failed the glyph.
+
+The [regression](../tests/README.md#damaged-fonts) started with 51 fonts.
+Each one failed on revision `9b4530bd4`. The fixture script documents the
+rules. A later review of revision `23020c25b` found two more defects, now
+covered by four fonts that failed on it:
+
+- HVAR, MVAR and avar stores with heavily shared subtables were ignored, a
+  regression from `9b4530bd4`. No local font was affected.
+- Varied metrics beyond 16 bits did not wrap around like in FreeType.
+
+After these fixes, the CTest builds listed below passed again with the same
+skip (GCC static without HarfBuzz, so 16 cases), as did the pinned Windows
+comparison with unchanged case counts. On
+547 local files with variable fonts or collections the only differences
+were unreduced HVAR advances. A font with 65,535 offsets to a subtable of
+32,767 regions in HVAR, VVAR and MVAR opened in 3.3 milliseconds.
+
+All 17 CTest cases passed on Windows x64 with MSVC, static and shared, and
+under WSL with GCC, static and shared, Clang ASan and UBSan, and TSan.
+Windows skipped issue 1441 for lack of HarfBuzz. UBSan reports a zero
+offset to a null pointer in the reference `ttobjs.c` for maxp 0.5. Stress
+and heap tests passed with 2,500 rounds on GCC. The pinned Windows
+comparison matched 3,880 geometry, 14,550 native, 14,550 auto, 14,550
+darkening and 25,023 variation cases on 22 files (11 variable).
+
+Coverage-guided fuzzing of the public API with ASan and UBSan found no
+errors in 430 seconds on eight workers, starting from 2,758 fonts. With
+file, face, font and glyph pages mapped read-only, 3.2 million glyphs were
+prepared, rendered and stroked without a write or a heap change.
+Neither fuzzer nor comparator is part of the repository.
+
+Glyph preparation time did not change measurably. Opening a face validates
+more up front. On five Windows fonts it took 0.5 to 13 microseconds instead
+of 0.3 to 8. macOS and 32-bit targets remain untested.
+
 # Brotli configuration and relocation
 
 Windows x64 Ninja Multi-Config used the x64-windows-static vcpkg installation

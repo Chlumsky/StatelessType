@@ -155,7 +155,7 @@ static int compare(FT_Library lib, const char *path)
         }
         CHECK(info.line_height == ft->height);
         CHECK(info.underline_thickness == ft->underline_thickness);
-        CHECK(info.underline_position - info.underline_thickness/2 == ft->underline_position);
+        CHECK((FT_Short)(info.underline_position - info.underline_thickness/2) == ft->underline_position);
         TT_OS2 *os = FT_Get_Sfnt_Table(ft,ft_sfnt_os2);
         if (os && os->version != 0xffff) {
             CHECK(info.strikeout_thickness == os->yStrikeoutSize);

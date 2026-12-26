@@ -37,10 +37,18 @@ static void bind_zone(TT_GlyphZone z, void *memory, unsigned n)
     z->contours = NULL;
 }
 
+/* maxp 0.5 has no interpreter limits. FreeType reads them as zero, which
+   still permits glyph programs without functions or storage. */
+static stt_ptr limits(const stt_face *f)
+{
+    static const uint8_t none[32] = {0};
+    return f->maxp.bytes >= 32 && u32(f->maxp.data) >= 0x10000 ? f->maxp.data : none;
+}
+
 static inline void stt_tt_policy(TT_Face face, FT_UInt ppem, FT_Bool *smooth, FT_Bool *fit)
 {
     const stt_face *f = face->root.generic.data;
-    int grid = u16((stt_ptr)f->maxp.data + 26) != 0;
+    int grid = u16(limits(f) + 26) != 0;
     int symmetric = !grid || ppem > 20;
     stt_ptr gasp = span(f->gasp, 0, 4);
     if (gasp && u16(gasp) == 1 && u16(gasp + 2) <= (f->gasp.bytes - 4) / 4) {
@@ -83,7 +91,11 @@ static unsigned twilight_count(stt_ptr m)
     return n > 65535 ? 65535 : n;
 }
 
-static unsigned functions(stt_ptr m) { return u16(m + 20) < 64 ? 64 : u16(m + 20); }
+static unsigned functions(stt_ptr m)
+{
+    if (!u32(m)) return 0;
+    return u16(m + 20) < 64 ? 64 : u16(m + 20);
+}
 
 static size_t words(const TT_ExecContextRec *e)
 {
@@ -92,9 +104,9 @@ static size_t words(const TT_ExecContextRec *e)
 
 size_t stt_program_bytes(const stt_face *f, stt_font_config cfg)
 {
-    if (!f->glyf.data || f->maxp.bytes < 32 ||
+    if (!f->glyf.data ||
         (cfg.hint != STT_HINT_NATIVE && cfg.hint != STT_HINT_DEFAULT)) return 0;
-    stt_ptr m = f->maxp.data;
+    stt_ptr m = limits(f);
     size_t defs = functions(m) + u16(m + 22);
     size_t cvt = f->cvt.bytes / 2;
     if (cvt > 65536) cvt = 65536;
@@ -125,7 +137,7 @@ stt_status stt_program_init(stt_font *font, void *memory)
     const stt_font_config cfg = font->settings;
     if (f->cvt.bytes / 2 > 65536 || f->prep.bytes > INT_MAX || f->fpgm.bytes > INT_MAX)
         return STT_OVERFLOW;
-    stt_ptr m = f->maxp.data;
+    stt_ptr m = limits(f);
     stt_program *p = memory;
     memset(p, 0, stt_program_bytes(f, cfg));
     p->driver.interpreter_version = TT_INTERPRETER_VERSION_40;

@@ -48,17 +48,26 @@ static int64_t mulfix(int32_t value, int64_t scale)
 
 static int fits(int64_t x) { return x >= INT32_MIN && x <= INT32_MAX; }
 
-static stt_status glyph_data(const stt_face *f, uint32_t id, stt_bytes *data)
+static size_t location(const stt_face *f, size_t i)
+{
+    stt_ptr p = f->loca.data;
+    return f->loca_format ? u32(p + 4 * i) : 2u * u16(p + 2 * i);
+}
+
+/* Recover from inconsistent offsets like tt_face_get_location. A range
+   outside glyf is an empty glyph, except that the last one is clipped.
+   With descending offsets only the end of the table bounds the data. */
+stt_status stt_glyph_data(const stt_face *f, uint32_t id, stt_bytes *data)
 {
     if (id >= f->glyphs) return STT_BAD_GLYPH;
-    size_t width = f->loca_format ? 4 : 2;
-    stt_ptr r = span(f->loca, id * width, 2 * width);
-    if (!r || f->loca_format > 1) return STT_INVALID_FONT;
-    uint32_t start = width == 4 ? u32(r) : 2u * u16(r);
-    uint32_t end = width == 4 ? u32(r + 4) : 2u * u16(r + 2);
-    if (start > end || end > f->glyf.bytes) return STT_INVALID_FONT;
-    data->data = (stt_ptr)f->glyf.data + start;
-    data->bytes = end - start;
+    if (!f->loca.data || !f->glyf.data) return STT_INVALID_FONT;
+    size_t count = f->loca.bytes / (f->loca_format ? 4 : 2), limit = f->glyf.bytes;
+    size_t start = id < count ? location(f, id) : 0;
+    size_t end = (size_t)id + 1 < count ? location(f, (size_t)id + 1) : start;
+    if (end > limit && (size_t)id + 2 == count) end = limit;
+    if (start > limit || end > limit) start = end = 0;
+    if (end < start) end = limit;
+    *data = (stt_bytes){(stt_ptr)f->glyf.data + start, end - start};
     return STT_OK;
 }
 
@@ -67,24 +76,17 @@ static stt_status glyph_data(const stt_face *f, uint32_t id, stt_bytes *data)
 static stt_status horizontal(decoder *d, uint32_t id, int xmin, int ymax, phantoms *pp)
 {
     const stt_face *f = d->face;
-    if (!f->hmetrics || f->hmetrics > f->glyphs) return STT_INVALID_FONT;
-    unsigned advance_id = id < f->hmetrics ? id : f->hmetrics - 1u;
-    size_t pos = 4 * advance_id;
-    stt_ptr advance = span(f->hmtx, pos, 2);
-    stt_ptr bearing = span(f->hmtx, pos + 2 + 2 * (id - advance_id), 2);
-    if (!advance || !bearing) return STT_INVALID_FONT;
-    int origin = xmin - s16(bearing);
+    int32_t advance, bearing;
+    stt_read_metrics(f->hmtx, f->hmetrics, id, &advance, &bearing);
+    int origin = xmin - bearing;
     pp->origin = origin;
-    pp->advance = u16(advance);
+    pp->advance = advance;
     pp->top = f->vertical_top;
     pp->bottom = f->vertical_bottom;
     if (d->vm && f->vmetrics) {
-        unsigned vi = id < f->vmetrics ? id : f->vmetrics - 1u;
-        stt_ptr va = span(f->vmtx, vi * 4, 2);
-        stt_ptr vb = span(f->vmtx, vi * 4 + 2 + 2 * (id - vi), 2);
-        if (!va || !vb) return STT_INVALID_FONT;
-        pp->top = ymax + s16(vb);
-        pp->bottom = pp->top - u16(va);
+        stt_read_metrics(f->vmtx, f->vmetrics, id, &advance, &bearing);
+        pp->top = ymax + bearing;
+        pp->bottom = pp->top - advance;
     }
     if (d->variation) {
         int32_t delta;
@@ -98,8 +100,8 @@ static stt_status horizontal(decoder *d, uint32_t id, int xmin, int ymax, phanto
             if (rc) return rc;
             pp->bottom -= delta;
         } else if (!f->vmetrics) {
-            pp->top += d->variation->asc_delta;
-            pp->bottom += d->variation->desc_delta;
+            pp->top = wrap16(pp->top + d->variation->asc_delta);
+            pp->bottom = wrap16(pp->bottom + d->variation->desc_delta);
         }
     }
     pp->left = mulfix(origin, d->sx);
@@ -250,6 +252,12 @@ static stt_status translate(decoder *d, unsigned first, int64_t dx, int64_t dy)
     return STT_OK;
 }
 
+/* If more than one scale flag is set, the first one in this order wins. */
+static unsigned transform_bytes(unsigned flags)
+{
+    return flags & SCALE ? 2 : flags & XY_SCALE ? 4 : flags & MATRIX ? 8 : 0;
+}
+
 static stt_status decode(decoder *d, uint32_t id, unsigned depth, phantoms *pp)
 {
     /* Bound empty-component expansion as well as recursive cycles. */
@@ -259,7 +267,7 @@ static stt_status decode(decoder *d, uint32_t id, unsigned depth, phantoms *pp)
     d->ancestors[depth] = id;
 
     stt_bytes s;
-    stt_status rc = glyph_data(d->face, id, &s);
+    stt_status rc = stt_glyph_data(d->face, id, &s);
     if (rc) return rc;
     if (!s.bytes) {
         rc = horizontal(d, id, 0, 0, pp);
@@ -271,8 +279,8 @@ static stt_status decode(decoder *d, uint32_t id, unsigned depth, phantoms *pp)
     rc = horizontal(d, id, contours ? s16(header + 2) : 0, s16(header + 8), pp);
     if (rc) return rc;
     if (!contours) return d->variation ? vary(d, id, 0, NULL, 0, pp) : STT_OK;
+    /* Any negative count marks a composite. */
     if (contours > 0) return simple(d, id, s, (unsigned)contours, pp);
-    if (contours != -1) return STT_INVALID_FONT;
 
     unsigned base = d->n, start_contour = d->contours, flags;
     unsigned components = 0, index = 0;
@@ -285,8 +293,8 @@ static stt_status decode(decoder *d, uint32_t id, unsigned depth, phantoms *pp)
             stt_ptr r = take(&scan, 4);
             if (!r) return STT_INVALID_FONT;
             flags = u16(r);
-            unsigned transform = flags & MATRIX ? 8 : flags & XY_SCALE ? 4 : flags & SCALE ? 2 : 0;
-            if (!take(&scan, (flags & ARG_WORDS ? 4 : 2) + transform)) return STT_INVALID_FONT;
+            if (!take(&scan, (flags & ARG_WORDS ? 4 : 2) + transform_bytes(flags)))
+                return STT_INVALID_FONT;
             ++components;
         } while (flags & MORE);
         if (components > d->capacity || components > d->remaining) return STT_SCRATCH_FULL;
@@ -316,15 +324,13 @@ static stt_status decode(decoder *d, uint32_t id, unsigned depth, phantoms *pp)
         ++index;
 
         int xx = 65536, yy = 65536, xy = 0, yx = 0;
-        unsigned transform = flags & (SCALE | XY_SCALE | MATRIX);
+        unsigned transform = transform_bytes(flags);
         if (transform) {
-            if (transform & (transform - 1)) return STT_INVALID_FONT;
-            unsigned bytes = transform == SCALE ? 2 : transform == XY_SCALE ? 4 : 8;
-            stt_ptr matrix = take(&s, bytes);
+            stt_ptr matrix = take(&s, transform);
             if (!matrix) return STT_INVALID_FONT;
             xx = s16(matrix) * 4;
-            yy = s16(matrix + bytes - 2) * 4;
-            if (transform == MATRIX) {
+            yy = s16(matrix + transform - 2) * 4;
+            if (transform == 8) {
                 yx = s16(matrix + 2) * 4;
                 xy = s16(matrix + 4) * 4;
             }
@@ -367,12 +373,12 @@ static stt_status decode(decoder *d, uint32_t id, unsigned depth, phantoms *pp)
     } while (flags & MORE);
     d->offsets = offsets;
     d->remaining += components;
-    if (flags & INSTRUCTIONS) {
+    if ((flags & INSTRUCTIONS) && d->vm && d->n > base) {
         stt_ptr length = take(&s, 2);
         if (!length) return STT_INVALID_FONT;
         stt_bytes code = { take(&s, u16(length)), u16(length) };
         if (!code.data) return STT_INVALID_FONT;
-        if (d->vm && code.bytes && d->n > base)
+        if (code.bytes)
             return stt_hint_points(d->vm, d->points + base, d->tags + base,
                                    d->ends + start_contour, d->n - base,
                                    d->contours - start_contour, base, pp, code, 1, NULL);
@@ -570,8 +576,6 @@ stt_status stt_glyph_prepare(const stt_font *font, stt_glyph_id id,
         }
         return stt_auto_prepare(font, id, scratch, out);
     }
-    if (font->settings.hint != STT_HINT_NONE && font->face->glyf.data &&
-        font->face->maxp.bytes < 32) return STT_INVALID_FONT;
     return load(font->face, font, 0, id, scratch, out);
 }
 

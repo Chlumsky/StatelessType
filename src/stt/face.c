@@ -1,19 +1,23 @@
 #include "internal.h"
 #include <stdlib.h>
 
-/* Directory records are validated once and always relative to the file,
-   even when this face belongs to a collection. */
+/* Offsets are always relative to the file, even in a collection. Skip
+   records outside it, so damage to one table leaves the others usable.
+   Clip long metrics. Their entries are checked individually when read. */
 stt_status stt_table(const stt_face *face, stt_tag tag, stt_bytes *out)
 {
     if (!face || !out) return STT_INVALID_ARGUMENT;
     *out = (stt_bytes){0};
     for (unsigned i = 0; i < face->tables; ++i) {
         stt_ptr r = face->directory + i * 16;
-        if (u32(r) == tag) {
-            out->bytes = u32(r + 12);
-            out->data = (stt_ptr)face->file.data + u32(r + 8);
-            return STT_OK;
+        if (u32(r) != tag || u32(r + 8) > face->file.bytes) continue;
+        size_t bytes = u32(r + 12), left = face->file.bytes - u32(r + 8);
+        if (bytes > left) {
+            if (tag != STT_TAG('h','m','t','x') && tag != STT_TAG('v','m','t','x')) continue;
+            bytes = left & ~(size_t)3;
         }
+        *out = (stt_bytes){(stt_ptr)face->file.data + u32(r + 8), bytes};
+        return STT_OK;
     }
     return STT_NOT_FOUND;
 }
@@ -28,6 +32,9 @@ stt_status stt_axis_at(const stt_face *face, size_t i, stt_axis *out)
     if (i >= face->axes) return STT_BAD_AXIS;
     stt_ptr r = face->axis_records + i * 20;
     *out = (stt_axis){ u32(r), s32(r + 4), s32(r + 8), s32(r + 12), u16(r + 16), u16(r + 18) };
+    /* Like FreeType, pin an axis with an impossible range to its default. */
+    if (out->minimum > out->default_value || out->default_value > out->maximum)
+        out->minimum = out->maximum = out->default_value;
     return STT_OK;
 }
 
@@ -66,44 +73,61 @@ static stt_status directory(stt_face *f, uint32_t index)
         if (!p) return STT_INVALID_FONT;
     } else if (index) return STT_BAD_FACE_INDEX;
 
-    if (u32(p) != 0x10000 && u32(p) != STT_TAG('O','T','T','O') &&
+    /* Version 2.0 is undocumented but used by some early CJK fonts. */
+    if (u32(p) != 0x10000 && u32(p) != 0x20000 && u32(p) != STT_TAG('O','T','T','O') &&
         u32(p) != STT_TAG('t','r','u','e')) return STT_UNSUPPORTED;
     f->tables = u16(p + 4);
     f->directory = p + 12;
     size_t base = (size_t)(f->directory - (stt_ptr)file.data);
-    if (!span(file, base, 16u * f->tables)) return STT_INVALID_FONT;
-    for (unsigned i = 0; i < f->tables; ++i) {
-        stt_ptr r = f->directory + i * 16;
-        if (!span(file, u32(r + 8), u32(r + 12))) return STT_INVALID_FONT;
-    }
-    return STT_OK;
+    return span(file, base, 16u * f->tables) ? STT_OK : STT_INVALID_FONT;
 }
 
-static stt_status read_axes(stt_face *f, stt_bytes table)
+/* A malformed fvar leaves a usable static font. */
+static void read_axes(stt_face *f, stt_bytes table)
 {
     stt_ptr p = span(table, 0, 16);
-    if (!p || u32(p) != 0x10000 || u16(p + 4) < 16 || u16(p + 10) != 20)
-        return STT_INVALID_FONT;
-    f->axes = u16(p + 8);
-    f->axis_records = span(table, u16(p + 4), 20u * f->axes);
-    if (!f->axis_records) return STT_INVALID_FONT;
-    f->instance_count = u16(p + 12);
-    f->instance_stride = u16(p + 14);
-    if (f->instance_count) {
-        unsigned bytes = 4u + 4u * f->axes;
-        if (f->instance_stride != bytes && f->instance_stride != bytes + 2)
-            return STT_INVALID_FONT;
-        f->instances = span(table, u16(p + 4) + 20u * f->axes,
-                            (size_t)f->instance_stride * f->instance_count);
-        if (!f->instances) return STT_INVALID_FONT;
+    if (!p || u32(p) != 0x10000 || u16(p + 4) < 16 || u16(p + 10) != 20) return;
+    unsigned axes = u16(p + 8), count = u16(p + 12), stride = u16(p + 14);
+    stt_ptr records = span(table, u16(p + 4), 20u * axes), instances = NULL;
+    if (!records) return;
+    if (count) {
+        if (stride != 4 + 4 * axes && stride != 6 + 4 * axes) return;
+        instances = span(table, u16(p + 4) + 20u * axes, (size_t)stride * count);
+        if (!instances) return;
     }
-    for (unsigned i = 0; i < f->axes; ++i) {
-        stt_axis axis;
-        stt_axis_at(f, i, &axis);
-        if (axis.minimum > axis.default_value || axis.default_value > axis.maximum)
-            return STT_INVALID_FONT;
+    f->axes = (uint16_t)axes;
+    f->axis_records = records;
+    f->instances = instances;
+    f->instance_count = (uint16_t)count;
+    f->instance_stride = (uint16_t)stride;
+}
+
+/* Follow tt_face_load_loca for an array shorter than maxp promises. Use
+   the bytes up to the next table if they suffice, or drop the glyphs. */
+static void fit_locations(stt_face *f)
+{
+    unsigned shift = f->loca_format ? 2 : 1;
+    size_t need = ((size_t)f->glyphs + 1) << shift;
+    if (!f->loca.data || f->loca.bytes >= need) return;
+    size_t start = (size_t)((stt_ptr)f->loca.data - (stt_ptr)f->file.data);
+    size_t end = f->file.bytes;
+    for (unsigned i = 0; i < f->tables; ++i) {
+        size_t next = u32(f->directory + 16 * i + 8);
+        if (next > start && next < end) end = next;
     }
-    return STT_OK;
+    size_t count = f->loca.bytes >> shift;
+    if (need <= end - start) f->loca.bytes = need;
+    else f->glyphs = (uint16_t)(count ? count - 1 : 0);
+}
+
+/* True for a table that is listed, but lies outside a truncated file. */
+static int lost(const stt_face *f, stt_tag tag)
+{
+    stt_bytes table;
+    if (!stt_table(f, tag, &table)) return 0;
+    for (unsigned i = 0; i < f->tables; ++i)
+        if (u32(f->directory + 16 * i) == tag) return 1;
+    return 0;
 }
 
 static stt_status parse(stt_bytes file, uint32_t index, stt_face *f)
@@ -135,17 +159,25 @@ static stt_status parse(stt_bytes file, uint32_t index, stt_face *f)
         f->max_points = u16(maxp + 6);
         if (u16(maxp + 10) > f->max_points) f->max_points = u16(maxp + 10);
     }
-    stt_table(f, STT_TAG('g','l','y','f'), &f->glyf);
-    stt_table(f, STT_TAG('l','o','c','a'), &f->loca);
+    /* With both outline formats present, the SFNT version selects one. */
+    if (u32(f->directory - 12) != STT_TAG('O','T','T','O') ||
+        (stt_table(f, STT_TAG('C','F','F',' '), &table) &&
+         stt_table(f, STT_TAG('C','F','F','2'), &table))) {
+        stt_table(f, STT_TAG('g','l','y','f'), &f->glyf);
+        stt_table(f, STT_TAG('l','o','c','a'), &f->loca);
+        /* Report lost outlines instead of a font with only empty glyphs. */
+        if (lost(f, STT_TAG('g','l','y','f')) || lost(f, STT_TAG('l','o','c','a')) ||
+            (!f->glyf.data && (lost(f, STT_TAG('C','F','F',' ')) ||
+                               lost(f, STT_TAG('C','F','F','2'))))) return STT_INVALID_FONT;
+        if (f->glyf.data) fit_locations(f);
+        if (!f->glyphs) return STT_INVALID_FONT;
+    }
     stt_table(f, STT_TAG('h','m','t','x'), &f->hmtx);
+    /* Without a usable VARC header, fall back to the ordinary outlines. */
     if (!stt_table(f, STT_TAG('V','A','R','C'), &f->varc)) {
         stt_ptr h = span(f->varc, 0, 24);
-        if (!h || u32(h) != 65536) return STT_INVALID_FONT;
-        for (unsigned i = 4; i <= 20; i += 4) {
-            unsigned off = u32(h+i);
-            if (!off && i != 4 && i != 20) continue;
-            if (off < 24 || off >= f->varc.bytes) return STT_INVALID_FONT;
-        }
+        if (!h || u32(h) != 65536 || u32(h + 4) >= f->varc.bytes ||
+            u32(h + 20) >= f->varc.bytes) f->varc = (stt_bytes){0};
     }
 
     stt_ptr p;
@@ -229,19 +261,16 @@ static stt_status parse(stt_bytes file, uint32_t index, stt_face *f)
     stt_table(f, STT_TAG('H','V','A','R'), &f->hvar);
     stt_table(f, STT_TAG('V','V','A','R'), &f->vvar);
     stt_table(f, STT_TAG('M','V','A','R'), &f->mvar);
-    if (!stt_table(f, STT_TAG('f','v','a','r'), &table)) {
-        status = read_axes(f, table);
-        if (status != STT_OK) return status;
-    }
+    if (!stt_table(f, STT_TAG('f','v','a','r'), &table)) read_axes(f, table);
     if (f->varc.data && !f->axes && f->gvar.bytes >= 20)
         f->private_axes = u16((stt_ptr)f->gvar.data + 4);
     if (!f->glyf.data) {
         status = stt_cff_open(f);
         if (status) return status;
     }
+    stt_check_variations(f);
     stt_index_metadata(f);
-    if (!stt_table(f, STT_TAG('c','m','a','p'), &table))
-        return stt_select_cmap(table, &f->cmap);
+    if (!stt_table(f, STT_TAG('c','m','a','p'), &table)) stt_select_cmap(f, table);
     return STT_OK;
 }
 

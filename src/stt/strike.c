@@ -120,8 +120,32 @@ static stt_status unpack(stt_bytes record, stt_ptr m, unsigned format,
     return STT_OK;
 }
 
+/* Scale a design distance to whole pixels like FT_MulFix(v, scale) >> 6. */
+static int pixels(const stt_face *f, int v, unsigned ppem)
+{
+    int64_t scale = ((int64_t)ppem * 4194304 + f->upem / 2) / f->upem, x = v * scale;
+    x = (x + (x < 0 ? -32768 : 32768)) / 65536;
+    return (int)((x - (x < 0 ? 63 : 0)) / 64);
+}
+
+/* An sbix graphic is placed relative to the lower left corner of the box
+   of a simple outline, which is usually otherwise unused. Follow ttgload.c
+   in taking the left side from hmtx and leaving composites alone. */
+static void anchor(const stt_face *f, unsigned id, unsigned ppem, stt_strike_image *image)
+{
+    stt_bytes glyph;
+    if (stt_glyph_data(f, id, &glyph)) return;
+    stt_ptr h = span(glyph, 0, 10);
+    if (!h || s16(h) <= 0) return;
+    int32_t advance, bearing;
+    stt_read_metrics(f->hmtx, f->hmetrics, id, &advance, &bearing);
+    image->left += pixels(f, bearing, ppem);
+    image->top += pixels(f, s16(h + 4), ppem);
+}
+
 static stt_status apple(const stt_face *f, size_t index, unsigned id, stt_strike_image *out)
 {
+    const unsigned requested = id;
     stt_bytes t = f->sbix;
     stt_ptr offsets = (stt_ptr)t.data + 8;
     size_t start = u32(offsets+4*index);
@@ -145,16 +169,17 @@ static stt_status apple(const stt_face *f, size_t index, unsigned id, stt_strike
             continue;
         }
         if (type != STT_TAG('p','n','g',' ')) return STT_UNSUPPORTED;
-        if (b-a < 41 || !f->hmetrics || memcmp(p+8,"\211PNG\r\n\032\n",8))
+        if (b-a < 41 || memcmp(p+8,"\211PNG\r\n\032\n",8))
             return STT_INVALID_FONT;
         unsigned w = u32(p+24), h = u32(p+28);
         if (!w || !h || w>65535 || h>65535) return STT_INVALID_FONT;
-        stt_ptr m = span(f->hmtx,4*(id < f->hmetrics ? id : f->hmetrics-1u),2);
-        if (!m) return STT_INVALID_FONT;
-        unsigned advance = ((uint32_t)u16(m)*u16(strike)+f->upem/2)/f->upem;
+        int32_t width, bearing;
+        stt_read_metrics(f->hmtx,f->hmetrics,id,&width,&bearing);
+        unsigned advance = ((uint32_t)width*u16(strike)+f->upem/2)/f->upem;
         *out = (stt_strike_image){.encoding=STT_PNG, .data={p+8,b-a-8},
             .width=w,.height=h,.depth=32,.left=s16(p),.top=s16(p+2)+(int)h,
             .advance=(int)advance,.flipped=flip};
+        anchor(f,requested,u16(strike),out);
         return STT_OK;
     }
     return STT_INVALID_FONT;

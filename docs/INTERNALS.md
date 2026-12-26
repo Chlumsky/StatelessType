@@ -58,6 +58,10 @@ All engine filenames in this section are under `src/stt/`.
   even for TTC, and records borrowed table ranges. Use `span` before pointer
   arithmetic. A valid directory does not establish that every nested record
   is valid. `cmap.c` selects a Unicode mapping. Glyph 0 is .notdef.
+  Reject a face only for damage to a required table. `stt_table` skips
+  records outside the file. Follow the reference driver when an optional
+  table is malformed, and extend `tests/stt/make-damaged.py` for each rule.
+  The SFNT version selects between CFF and glyf if a font contains both.
 - **Font.** `font.c` validates PPEM and axes, computes scale and line metrics
   and sizes the trailing arrays and interpreter workspace. Keep layout and
   initialization arithmetic together. Matching bitmap strikes can affect
@@ -67,8 +71,13 @@ All engine filenames in this section are under `src/stt/`.
   axes, avar mapping, shared weights, per-glyph deltas and metric adjustment.
   Check phantom point effects on advances before applying HVAR/VVAR. Test
   defaults and changed coordinates on the same face in alternating orders.
+  `stt_check_variations` validates HVAR, VVAR and MVAR once per face and
+  clears unusable ones, so test their data pointer instead of rechecking.
+  An unreadable tuple is skipped, but a broken tuple header is an error.
+  `font->varied` depends on the coordinates after avar, not the request.
   Font setup stores MVAR deltas for hasc, hdsc, hlgp, undo, unds, stro,
   strs, xhgt and cpht. Metadata queries apply these to the original fields.
+  Use `wrap16` for each sum because the reference stores 16-bit fields.
   The fvar instance stride determines whether a PostScript name ID exists.
 - **Preparation.** `glyf.c` owns the public preparation and design-path entry
   points. The TrueType path reads loca/glyf, handles simple and nested
@@ -115,6 +124,8 @@ All engine filenames in this section are under `src/stt/`.
   a precomputed reverse cmap and bypass lazy scaling. During font setup a
   writable style map is classified and metric fallback is resolved. The
   final records point into the font, never the temporary setup worker.
+  Setup analysis uses all of the block after the metrics. Exhaustion is
+  reported for a retry. Other reference glyph errors only skip the glyph.
   A preparation binds local slots, vectors, FT-compatible memory callbacks
   and a bounded bump pool to the supplied scratch. `stt_unscaled` reads design
   points without recursively invoking AUTO. Preserve italic and oblique flags
@@ -144,7 +155,8 @@ All engine filenames in this section are under `src/stt/`.
   preparing an outline. Source rows can begin mid-byte. Copy repacks to
   byte-aligned rows at the original depth. PNG views contain encoded bytes.
   Compound strikes use bounded recursive OR composition. sbix follows at
-  most four references. `png.c` embeds the private bundled inflate sources,
+  most four references. The requested glyph's simple outline offsets the
+  graphic by its left side bearing and box bottom, as in ttgload.c. `png.c` embeds the private bundled inflate sources,
   splits the scratch into a fixed zlib pool and image-specific filtered
   scanlines, and reconstructs Adam7 passes. CRC errors reject the input.
   These borrowed views have a different lifetime from retained outlines.

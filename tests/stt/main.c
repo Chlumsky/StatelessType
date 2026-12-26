@@ -175,10 +175,22 @@ static int exercise(unsigned char *data, size_t bytes)
     free(fm);
     CHECK(!collection(data, bytes));
 
-    /* This fixture has required tables beyond its directory. */
+    /* Truncation is fatal exactly if it damages a required table. */
+    CHECK(stt_face_create(file, 0, &face) == STT_OK);
+    const stt_tag required[] = { STT_TAG('h','e','a','d'), STT_TAG('h','h','e','a'),
+                                 STT_TAG('m','a','x','p'), STT_TAG('C','F','F','2') };
+    size_t needed = 0;
+    for (unsigned j = 0; j < sizeof(required) / sizeof(*required); ++j) {
+        stt_bytes table;
+        CHECK(stt_table(face, required[j], &table) == STT_OK);
+        size_t end = (size_t)((const unsigned char *)table.data - data) + table.bytes;
+        if (end > needed) needed = end;
+    }
+    stt_face_destroy(face);
+    CHECK(needed && needed < bytes);
     for (size_t len = 0; len < bytes; ++len) {
         file.bytes = len;
-        CHECK(stt_face_layout(file, 0, &fl) == STT_INVALID_FONT);
+        CHECK(stt_face_layout(file, 0, &fl) == (len < needed ? STT_INVALID_FONT : STT_OK));
     }
     file.bytes = bytes;
     /* Synthetic 17px strike. A 16.5px request with a 600-unit ascender

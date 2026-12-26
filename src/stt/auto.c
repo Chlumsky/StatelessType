@@ -287,9 +287,12 @@ static void bind(worker *w, const stt_font *font, stt_memory mem)
     w->left = mem.bytes - (size_t)(w->pool - (uint8_t *)mem.data);
 }
 
-stt_status stt_auto_init(stt_font *font, void *memory)
+/* The analysis arena extends to the end of the block, so that a caller
+   can retry STT_SCRATCH_FULL with more memory for complex outlines. */
+stt_status stt_auto_init(stt_font *font, stt_memory mem)
 {
     const stt_face *f = font->face;
+    void *memory = mem.data;
     if (font->x_scale > INT32_MAX || font->y_scale > INT32_MAX) return STT_OVERFLOW;
     size_t *reverse = memory;
     font->reverse = reverse;
@@ -305,7 +308,8 @@ stt_status stt_auto_init(stt_font *font, void *memory)
     font->auto_metrics = metrics;
     memset(metrics, 0, AF_STYLE_MAX * sizeof(*metrics));
     worker w;
-    stt_memory work = {metrics + AF_STYLE_MAX, analysis_bytes(f)};
+    stt_memory work = {metrics + AF_STYLE_MAX,
+                       mem.bytes - (size_t)((uint8_t *)(metrics + AF_STYLE_MAX) - (uint8_t *)memory)};
     bind(&w, font, work);
     if (af_face_globals_compute_style_coverage(&w.globals)) return STT_INVALID_FONT;
     for (unsigned i = 0; i < f->glyphs; ++i) {
@@ -315,7 +319,9 @@ stt_status stt_auto_init(stt_font *font, void *memory)
         bind(&w, font, work);
         AF_StyleMetrics m;
         FT_Error err = af_face_globals_get_metrics(&w.globals, i, AF_STYLE_NONE_DFLT, &m);
-        if (w.failure) return w.failure;
+        /* As in FreeType a damaged reference glyph only loses its share of
+           the analysis. Its own preparation still reports the error. */
+        if (w.failure == STT_SCRATCH_FULL) return w.failure;
         if (err || !m) return STT_INVALID_FONT;
         style = font->styles[i] & AF_STYLE_MASK;
         AF_WritingSystemClass ws = af_writing_system_classes[m->style_class->writing_system];
